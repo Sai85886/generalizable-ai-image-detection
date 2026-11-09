@@ -1,0 +1,17 @@
+torch
+torchvision
+timm
+open_clip_torch
+scikit-learn
+numpy
+pandas
+Pillow
+imagehash
+huggingface_hub
+datasets
+grad-cam
+matplotlib
+seaborn
+wandb
+tqdm
+pyyaml
