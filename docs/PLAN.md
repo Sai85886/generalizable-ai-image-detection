@@ -50,10 +50,10 @@ Each person owns one part of the pipeline and the matching report sections. Swap
 
 | Person | Owns | Writes in the report |
 |---|--------|-----|
-| **Sai Teja** | Data pipeline (done). Next, data questions from the team, the shortcut-versus-model analysis, and assembling the report. | Abstract, Introduction, Dataset, Q3 analysis |
+| **Sai Teja** | Data pipeline (done). Shortcut baseline on the raw files. The shortcut-versus-model analysis, data questions from the team, and assembling the report. | Abstract, Introduction, Dataset, Shortcut baseline, Q3 analysis |
 | **Rayirth** | Shared training script. ResNet-18 runs, ResNet augmentation retraining, and Grad-CAM for ResNet. | Method (training setup), ResNet results |
 | **Sudheer** | Dataset loader and transforms. ViT-Tiny runs, ViT augmentation retraining, and attention maps. | ViT results, Limitations |
-| **Sania** | Shortcut baseline. CLIP feature extraction and caching (clean and corrupted images), the linear probe, and inference latency. | Related Work, CLIP results, Shortcut baseline |
+| **Sania** | CLIP feature extraction and caching (clean, corrupted, and augmented images), the linear probe, and inference latency. Helps Gagan with results plots. | Related Work, CLIP results |
 | **Gagan** | Evaluation code (all metrics), corruption pipeline, full evaluation of every model, results tables and plots. | Experimental setup, Q1 and Q2 results, all figures |
 
 # 4. What can run in parallel
@@ -64,7 +64,7 @@ Each person owns one part of the pipeline and the matching report sections. Swap
 |---|---|---|---|
 | Training script (ResNet/ViT) | Rayirth | Yes | Nothing |
 | Dataset loader, ViT-Tiny setup | Sudheer | Yes | Nothing |
-| Shortcut baseline | Sania | Yes | Nothing |
+| Shortcut baseline | Sai Teja | Yes | Nothing |
 | CLIP feature extraction and probe | Sania | Yes | Nothing |
 | Metrics code, corruption transforms | Gagan | Yes, with made-up prediction files | Real predictions (week 2) |
 | ResNet-18 / ViT-Tiny training | Rayirth, Sudheer | Yes, once the training script works | The shared training script; both run at the same time |
@@ -116,7 +116,8 @@ That is 34,000 images in total, within the proposal's 20k–50k range. **The dat
 **Getting the data.** Download from the shared Google Drive folder and unzip into `data/` at the repo root:
 
 - `genimage_processed.zip` (about 800 MB): what every model trains and tests on. **Everyone needs this.**
-- `genimage_raw.zip` (about 9 GB): the original files. **Only Sania needs this**, for the shortcut baseline.
+
+The raw, unprocessed originals (about 9 GB) stay on Sai Teja's machine, since only the shortcut baseline uses them. Ask Sai Teja if you need any raw files.
 
 **Preprocessing**, as in the proposal:
 
@@ -172,11 +173,11 @@ The full statistics are in `docs/data_report.md`.
 
 ## Week 1 — Wed Nov 11 to Sun Nov 15: Data and shared code
 
-- **Everyone:** download `genimage_processed.zip` from Google Drive by **Thu Nov 12** (Sania also gets `genimage_raw.zip`).
-- **Sai Teja:** data pipeline **done on Nov 11**. Answer data questions and start drafting the Dataset section.
+- **Everyone:** download `genimage_processed.zip` from Google Drive by **Thu Nov 12**.
+- **Sai Teja:** data pipeline **done on Nov 11**. Build the shortcut baseline on the raw files (file format, file size, dimensions, JPEG quality). Answer data questions and start drafting the Dataset section.
 - **Rayirth:** write `src/train.py`. It uses timm models, picks the Mac GPU automatically, uses mixed precision, saves checkpoints so runs can resume, and logs to W&B.
 - **Sudheer:** write the dataset loader and transforms (reading `splits/manifest.csv`). Get ViT-Tiny training.
-- **Sania:** extract metadata features (file size, JPEG quality, dimensions, format) and build the shortcut classifier. Write the CLIP feature extraction script.
+- **Sania:** write the CLIP feature extraction script and extract features for the clean images.
 - **Gagan:** write `src/evaluate.py` for all the metrics, reading the prediction files. Write the corruption transforms.
 - **Writing:** Sania starts Related Work.
 - **By Sun Nov 15:** a shortcut baseline result and a first ResNet-18 run on the real data.
@@ -186,7 +187,7 @@ The full statistics are in `docs/data_report.md`.
 - Rayirth trains ResNet-18, Sudheer trains ViT-Tiny, and Sania extracts CLIP features and trains the probe, **all at the same time**.
 - Each model writes its predictions for validation and all three held-out generators.
 - Gagan evaluates every model and produces the first cross-generator results table, an early answer to Q1.
-- Sai Teja runs the shortcut baseline on the raw test images and starts the Q3 analysis.
+- Sai Teja finalizes the shortcut baseline results on all held-out generators and starts the Q3 analysis.
 - **Writing:** Sai Teja drafts Dataset, and Rayirth drafts Method.
 - **Sun Nov 22, go/no-go:** if we are behind schedule, we drop ViT-Tiny (see Section 10).
 
@@ -203,7 +204,7 @@ The full statistics are in `docs/data_report.md`.
 - Rayirth makes Grad-CAM figures and Sudheer makes attention maps, on both correct and incorrect predictions.
 - Sai Teja analyzes shortcut-versus-model disagreements and failure cases by generator (Q3).
 - Sania measures inference latency for all models.
-- Gagan finalizes all plots.
+- Gagan finalizes all plots, with Sania's help.
 - **Sun Dec 6: results are frozen.**
 
 ## Week 5 — Dec 7 to Dec 15: Research report
