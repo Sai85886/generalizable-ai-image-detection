@@ -1,5 +1,5 @@
 # Data and large artifacts
-data/
+/data/
 checkpoints/
 features/
 *.pt

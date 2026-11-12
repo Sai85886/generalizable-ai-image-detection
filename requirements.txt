@@ -15,3 +15,5 @@ seaborn
 wandb
 tqdm
 pyyaml
+tabulate
+pyarrow
