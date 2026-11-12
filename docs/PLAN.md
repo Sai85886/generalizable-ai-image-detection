@@ -34,8 +34,8 @@ The deliverable is a **research-style report** (abstract, introduction, related 
 
 | Date | What must be done |
 |------|------------------|
-| **Thu Nov 12** | A 200-image sample is shared with everyone, and the two file formats in Section 5 are agreed. |
-| **Fri Nov 13** | Full data subset preprocessed, splits frozen, and uploaded to the shared Google Drive. |
+| **Wed Nov 11** | **Done:** full dataset built, checked, and frozen, and shared on Google Drive. |
+| **Thu Nov 12** | Everyone has downloaded the data, and the two file formats in Section 5 are agreed. |
 | **Sun Nov 15** | Shortcut baseline result and a first ResNet-18 run on the real data. |
 | **Sun Nov 22** | All three models trained (seed 0) and evaluated on all held-out generators. Go/no-go decision on ViT-Tiny. |
 | **Sun Nov 29** | Robustness results for all models, augmentation retraining done, seeds 1 and 2 underway. |
@@ -50,7 +50,7 @@ Each person owns one part of the pipeline and the matching report sections. Swap
 
 | Person | Owns | Writes in the report |
 |---|--------|-----|
-| **Sai Teja** | Data pipeline: download, preprocessing, splits, data checks. Later, the shortcut-versus-model analysis and assembling the report. | Abstract, Introduction, Dataset, Q3 analysis |
+| **Sai Teja** | Data pipeline (done). Next, data questions from the team, the shortcut-versus-model analysis, and assembling the report. | Abstract, Introduction, Dataset, Q3 analysis |
 | **Rayirth** | Shared training script. ResNet-18 runs, ResNet augmentation retraining, and Grad-CAM for ResNet. | Method (training setup), ResNet results |
 | **Sudheer** | Dataset loader and transforms. ViT-Tiny runs, ViT augmentation retraining, and attention maps. | ViT results, Limitations |
 | **Sania** | Shortcut baseline. CLIP feature extraction and caching (clean and corrupted images), the linear probe, and inference latency. | Related Work, CLIP results, Shortcut baseline |
@@ -58,17 +58,16 @@ Each person owns one part of the pipeline and the matching report sections. Swap
 
 # 4. What can run in parallel
 
-**Almost everything runs in parallel.** There is only one real blocker: **no one can train or evaluate on the full dataset until Sai Teja freezes the splits (Fri Nov 13).** Until then, everyone writes and tests their code on the 200-image sample. After that, the only remaining dependency is that evaluation needs each model's predictions, and Gagan evaluates each model as soon as its predictions arrive.
+**Everything runs in parallel.** The data is ready, so nothing blocks anyone: everyone works on the full dataset from day one. The only dependency is that evaluation needs each model's predictions, and Gagan evaluates each model as soon as its predictions arrive.
 
 | Task | Owner | Can start now? | Waits on |
 |---|---|---|---|
-| Download, preprocessing, splits | Sai Teja | Yes | Nothing |
-| Training script (ResNet/ViT) | Rayirth | Yes, on the sample | Full data for real runs |
-| Dataset loader, ViT-Tiny setup | Sudheer | Yes, on the sample | Full data for real runs |
-| Shortcut baseline | Sania | Yes, on the sample | Raw (unprocessed) test images for the final result |
-| CLIP feature extraction script | Sania | Yes, on the sample | Full data for real features |
+| Training script (ResNet/ViT) | Rayirth | Yes | Nothing |
+| Dataset loader, ViT-Tiny setup | Sudheer | Yes | Nothing |
+| Shortcut baseline | Sania | Yes | Nothing |
+| CLIP feature extraction and probe | Sania | Yes | Nothing |
 | Metrics code, corruption transforms | Gagan | Yes, with made-up prediction files | Real predictions (week 2) |
-| ResNet-18 / ViT-Tiny / CLIP training | Rayirth, Sudheer, Sania | After Nov 13 | Frozen splits; all three run at the same time |
+| ResNet-18 / ViT-Tiny training | Rayirth, Sudheer | Yes, once the training script works | The shared training script; both run at the same time |
 | Robustness evaluation | Gagan + all model owners | After each model's seed 0 | That model's checkpoint |
 | Augmentation retraining | Rayirth, Sudheer | After seed 0 | Nothing else; runs alongside robustness tests |
 | Seeds 1 and 2 | All model owners | After seed 0 works | Nothing else |
@@ -82,9 +81,9 @@ Each person owns one part of the pipeline and the matching report sections. Swap
 
 We agree on two file formats on day one. As long as everyone reads and writes these formats, the five pieces of work fit together without anyone waiting on anyone else.
 
-**Data manifest**, `data/manifest.csv`, built by Sai Teja. One row per image:
+**Data manifest**, `splits/manifest.csv` in the repo (also included in the Drive zips). This one is already done. One row per image:
 
-`image_id, path, label, generator, split`, where label is 0 for real and 1 for fake, and split is train, val, or test.
+`image_id, path, label, generator, split`, where label is 0 for real and 1 for fake, and split is train, val, or test. Extra columns (`raw_path`, `raw_format`, `raw_width`, `raw_height`, `raw_bytes`) describe the original file, for the shortcut baseline. The README's Data section explains every column.
 
 **Prediction files**, written by every model. One file per model, setting, and seed, saved as `results/preds/<model>_<setting>_seed<k>.csv`, with one row per image:
 
@@ -112,19 +111,33 @@ From GenImage, we use the folders for Stable Diffusion v1.4, ADM, BigGAN, and Mi
 | Test | BigGAN | 2,000 | 2,000 |
 | Test | Midjourney | 2,000 | 2,000 |
 
-That is about 34,000 images in total, within the proposal's 20k–50k range. After preprocessing they come to under 1 GB, which is easy to share on Google Drive.
+That is 34,000 images in total, within the proposal's 20k–50k range. **The dataset is built and frozen**, using a fixed random seed so anyone can rebuild exactly the same splits.
+
+**Getting the data.** Download from the shared Google Drive folder and unzip into `data/` at the repo root:
+
+- `genimage_processed.zip` (about 800 MB): what every model trains and tests on. **Everyone needs this.**
+- `genimage_raw.zip` (about 9 GB): the original files. **Only Sania needs this**, for the shortcut baseline.
 
 **Preprocessing**, as in the proposal:
 
-- Resize or center-crop every image to 224x224.
-- Re-encode every image, real and fake, through the **same JPEG pipeline at one fixed quality**, so that file format and compression are no longer clues to the label. In the raw data, real images are JPEGs and fakes are mostly PNGs.
-- Keep a separate copy of the **raw, unprocessed** test images; the shortcut baseline runs on these.
+- Every image is resized (shorter side) and center-cropped to 224x224.
+- Every image, real and fake, is re-encoded as **JPEG at quality 95**, so that file format and compression are no longer clues to the label.
+- The **raw, unprocessed** originals are kept separately for the shortcut baseline.
 
-**Data checks:**
+**Data checks (all passed):**
 
-- Classes are balanced in every split.
-- No near-duplicate images across splits, checked with perceptual hashing.
-- Each generator's real images come from the same distribution, since the proposal lists mismatched real images as a risk.
+- Every split is exactly balanced between real and fake.
+- No corrupt images. One near-duplicate across splits was found by perceptual hashing and removed.
+- Real images look the same across all generators (JPEG, about 500x375 pixels, about 105–125 KB), so the proposal's risk of mismatched real images did not materialize.
+
+**What the raw data shows.** Every real image is a JPEG and every fake image is a PNG, and their sizes differ a lot (for example, Midjourney fakes are 1024x1024 and about 1.2 MB). This is exactly the shortcut the proposal worries about, so the shortcut baseline should score very high on raw files.
+
+**Leftover clues after preprocessing**, to mention in the report's limitations:
+
+- BigGAN fakes start at only 128x128, so after upscaling they look blurrier than the real images.
+- Real images were JPEGs before we re-encoded them, so they carry traces of double compression that fakes don't.
+
+The full statistics are in `docs/data_report.md`.
 
 # 7. Experiments
 
@@ -159,9 +172,10 @@ That is about 34,000 images in total, within the proposal's 20k–50k range. Aft
 
 ## Week 1 — Wed Nov 11 to Sun Nov 15: Data and shared code
 
-- **Sai Teja:** download the four generators. Share the 200-image sample by **Thu Nov 12**. Write the preprocessing script, build the manifest, run the data checks, and upload the frozen splits by **Fri Nov 13**.
-- **Rayirth:** write `src/train.py`. It uses timm models, picks the Mac GPU automatically, uses mixed precision, saves checkpoints so runs can resume, and logs to W&B. Test it on the sample.
-- **Sudheer:** write the dataset loader and transforms. Get ViT-Tiny training on the sample.
+- **Everyone:** download `genimage_processed.zip` from Google Drive by **Thu Nov 12** (Sania also gets `genimage_raw.zip`).
+- **Sai Teja:** data pipeline **done on Nov 11**. Answer data questions and start drafting the Dataset section.
+- **Rayirth:** write `src/train.py`. It uses timm models, picks the Mac GPU automatically, uses mixed precision, saves checkpoints so runs can resume, and logs to W&B.
+- **Sudheer:** write the dataset loader and transforms (reading `splits/manifest.csv`). Get ViT-Tiny training.
 - **Sania:** extract metadata features (file size, JPEG quality, dimensions, format) and build the shortcut classifier. Write the CLIP feature extraction script.
 - **Gagan:** write `src/evaluate.py` for all the metrics, reading the prediction files. Write the corruption transforms.
 - **Writing:** Sania starts Related Work.
@@ -215,7 +229,7 @@ All of us use Macs, and everything in this project runs on them. PyTorch uses th
 
 | Risk | What we do |
 |-----|-------|
-| Data download is slow or messy | Download only the four generators we need. Share the 200-image sample first so nobody waits. |
+| Leftover clues after preprocessing (BigGAN upscaling, double JPEG on real images) | Report them as limitations, and check with Grad-CAM and the shortcut analysis whether the models rely on them. |
 | Models learn shortcuts instead of real artifacts | Uniform resizing and JPEG re-encoding, with the shortcut baseline as a check. |
 | Real images differ across generators | Sai Teja checks this in week 1. |
 | Not enough time | **On Nov 22, if we are behind, drop ViT-Tiny**, as the proposal says, and move Sudheer to seeds and robustness runs. ResNet-18 plus CLIP still answers all three research questions. |
