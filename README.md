@@ -38,7 +38,8 @@ The splits are frozen. `splits/manifest.csv` lists every image; `docs/data_repor
 **Getting the data:** download from the shared Drive folder and unzip into `data/` at the repo root:
 
 - `genimage_processed.zip` (~800 MB): what every model trains and tests on. 224x224, all re-encoded as JPEG quality 95.
-- The raw original files (~9 GB) are not on Drive. Only the shortcut baseline uses them, and they stay on Sai Teja's machine; ask him if you need any.
+- The raw original files (~9 GB) are not on Drive. Only the shortcut baseline uses them, and they stay on Sai Teja's machine; ask Sai Teja if you need any.
+
 Paths in the manifest are relative to `data/`, e.g. `data/` + `processed/train/...jpg`.
 
 **Manifest columns:**
