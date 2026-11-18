@@ -20,6 +20,7 @@ for corruption in "${corruptions[@]}"; do
   slug="${corruption//./p}"
   python -m src.extract_clip_features \
     --split test --corrupt "$corruption" --seed 0 \
+    --batch-size 16 \
     --out "results/tmp/features/clip_test_${slug}_seed0.npz" --overwrite
 done
 
@@ -40,6 +41,7 @@ done
 for seed in 0 1 2; do
   python -m src.extract_clip_features \
     --split train --corrupt random --clean-prob 0.5 --shuffle --seed "$seed" \
+    --batch-size 16 \
     --out "results/tmp/features/clip_train_random_seed${seed}.npz" --overwrite
   python -m src.train_augmented_clip_probe \
     --clean-features features/clip_vitl14_clean.npz \
