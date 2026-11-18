@@ -1,88 +1,74 @@
-"""Extract normalized frozen CLIP image features for a manifest.
-
-Usage:
-    python -m src.extract_clip_features
-    python -m src.extract_clip_features --manifest /path/to/corrupted_manifest.csv \
-        --corruption jpeg_q75 --out features/clip_vitl14_jpeg_q75.npz
-"""
+"""Extract normalized frozen CLIP image features from a manifest."""
 
 import argparse
-from io import BytesIO
+import random
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
-from PIL import ImageFilter
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
 from src.clip_utils import (
     DEFAULT_MODEL,
     DEFAULT_PRETRAINED,
+    REPO_ROOT,
     default_data_root,
     default_manifest,
     load_clip_model,
     resolve_device,
 )
-
-
-REQUIRED_COLUMNS = {"image_id", "path", "label", "generator", "split"}
-CORRUPTIONS = (
-    "jpeg_q95",
-    "jpeg_q75",
-    "jpeg_q50",
-    "jpeg_q30",
-    "blur_sigma1",
-    "blur_sigma2",
-    "blur_sigma3",
-    "resize_0p5",
-    "resize_0p25",
+from src.corruption_config import (
+    CLEAN,
+    CORRUPTION_CONFIG,
+    RANDOM,
+    apply_corruption,
+    choose_corruption,
+    output_slug,
+    seed_everything,
 )
 
 
+REQUIRED_COLUMNS = {"image_id", "path", "label", "generator", "split"}
+
+
 class ManifestImages(Dataset):
-    def __init__(self, manifest: pd.DataFrame, root: Path, preprocess, corruption: str | None):
+    def __init__(
+        self,
+        manifest: pd.DataFrame,
+        root: Path,
+        preprocess,
+        corruption: str,
+        seed: int,
+        clean_probability: float,
+    ):
         self.paths = [root / path for path in manifest["path"].astype(str)]
         self.preprocess = preprocess
         self.corruption = corruption
+        self.seed = seed
+        self.clean_probability = clean_probability
 
     def __len__(self) -> int:
         return len(self.paths)
 
-    def __getitem__(self, index: int) -> torch.Tensor:
+    def __getitem__(self, index: int) -> tuple[int, torch.Tensor, str]:
         path = self.paths[index]
         try:
-            with Image.open(path) as image:
-                image = image.convert("RGB")
-                if self.corruption is not None:
-                    image = apply_corruption(image, self.corruption)
-                return self.preprocess(image)
+            with Image.open(path) as source:
+                image = source.convert("RGB")
+            rng = random.Random(self.seed + index)
+            corruption = (
+                choose_corruption(rng, self.clean_probability)
+                if self.corruption == RANDOM
+                else self.corruption
+            )
+            if corruption != CLEAN:
+                image = apply_corruption(image, corruption)
+            return index, self.preprocess(image), corruption
         except (OSError, ValueError) as error:
             raise RuntimeError(f"Could not load image {path}: {error}") from error
-
-
-def apply_corruption(image: Image.Image, corruption: str) -> Image.Image:
-    if corruption.startswith("jpeg_q"):
-        quality = int(corruption.removeprefix("jpeg_q"))
-        with BytesIO() as buffer:
-            image.save(buffer, format="JPEG", quality=quality)
-            buffer.seek(0)
-            with Image.open(buffer) as compressed:
-                return compressed.convert("RGB")
-    if corruption.startswith("blur_sigma"):
-        sigma = int(corruption.removeprefix("blur_sigma"))
-        return image.filter(ImageFilter.GaussianBlur(radius=sigma))
-    if corruption.startswith("resize_"):
-        scale = {"resize_0p5": 0.5, "resize_0p25": 0.25}[corruption]
-        width, height = image.size
-        smaller = (max(1, round(width * scale)), max(1, round(height * scale)))
-        return image.resize(smaller, Image.Resampling.BICUBIC).resize(
-            (width, height),
-            Image.Resampling.BICUBIC,
-        )
-    raise ValueError(f"Unsupported corruption: {corruption}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -91,25 +77,28 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--root", type=Path, default=default_data_root())
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--pretrained", default=DEFAULT_PRETRAINED)
-    parser.add_argument("--out", type=Path, default=Path("features/clip_vitl14_clean.npz"))
+    parser.add_argument("--split", choices=("train", "val", "test"))
+    parser.add_argument(
+        "--corrupt",
+        "--apply-corruption",
+        dest="corrupt",
+        choices=(CLEAN, RANDOM, *CORRUPTION_CONFIG),
+        default=CLEAN,
+        help="Apply a temporary configured corruption, or seeded random augmentation.",
+    )
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--clean-prob", type=float, default=0.5)
+    parser.add_argument("--shuffle", action="store_true", help="Shuffle extraction; saved rows remain manifest-aligned.")
+    parser.add_argument("--limit", type=int, help="Deterministic stratified slice for smoke tests.")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--num-workers", type=int, default=0)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
-    parser.add_argument(
-        "--corruption",
-        help="Set a constant corruption label; otherwise use the manifest's column or 'none'.",
-    )
-    parser.add_argument(
-        "--apply-corruption",
-        choices=CORRUPTIONS,
-        help="Apply a JPEG, blur, or downsize-and-upsize transform while loading images.",
-    )
-    parser.add_argument("--split", choices=("train", "val", "test"), help="Extract only one manifest split.")
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args()
 
 
-def load_manifest(path: Path, corruption: str | None) -> pd.DataFrame:
+def load_manifest(path: Path) -> pd.DataFrame:
     if not path.is_file():
         raise FileNotFoundError(f"Manifest not found: {path}")
     manifest = pd.read_csv(path)
@@ -118,17 +107,8 @@ def load_manifest(path: Path, corruption: str | None) -> pd.DataFrame:
         raise ValueError(f"Manifest is missing required columns: {', '.join(sorted(missing))}")
     if manifest.empty:
         raise ValueError(f"Manifest has no image rows: {path}")
-
-    manifest = manifest.copy()
-    if corruption is not None:
-        manifest["corruption"] = corruption
-    elif "corruption" not in manifest:
-        manifest["corruption"] = "none"
-    if manifest[["image_id", "path", "generator", "split", "corruption"]].isna().any().any():
-        raise ValueError("Manifest image identifiers, paths, generators, splits, and corruptions cannot be empty.")
-    if manifest.duplicated(["image_id", "corruption"]).any():
-        raise ValueError("Manifest contains duplicate image_id/corruption pairs.")
-
+    if manifest[["image_id", "path", "generator", "split"]].isna().any().any():
+        raise ValueError("Manifest image identifiers, paths, generators, and splits cannot be empty.")
     labels = pd.to_numeric(manifest["label"], errors="raise")
     if not labels.isin([0, 1]).all():
         raise ValueError("Manifest labels must be 0 (real) or 1 (fake).")
@@ -136,55 +116,112 @@ def load_manifest(path: Path, corruption: str | None) -> pd.DataFrame:
     return manifest
 
 
+def stratified_limit(manifest: pd.DataFrame, limit: int, seed: int) -> pd.DataFrame:
+    if limit < 1:
+        raise ValueError("--limit must be positive.")
+    if limit >= len(manifest):
+        return manifest
+    groups = list(manifest.groupby(["generator", "label"], sort=True, group_keys=False))
+    if limit < len(groups):
+        raise ValueError(f"--limit must be at least {len(groups)} to include every generator/label group.")
+    quotient, remainder = divmod(limit, len(groups))
+    selected = []
+    for group_index, (_, group) in enumerate(groups):
+        count = quotient + int(group_index < remainder)
+        if count > len(group):
+            raise ValueError(f"--limit requests too many rows from group {group.name}.")
+        selected.append(group.sample(n=count, random_state=seed))
+    return pd.concat(selected).sort_index().reset_index(drop=True)
+
+
+def default_output(split: str | None, corruption: str, seed: int) -> Path:
+    if corruption == CLEAN and split is None and seed == 0:
+        return Path("features/clip_vitl14_clean.npz")
+    return (
+        Path("results/tmp/features")
+        / f"clip_{split or 'all'}_{output_slug(corruption)}_seed{seed}.npz"
+    )
+
+
 def main() -> None:
     args = parse_args()
+    if args.seed < 0:
+        raise ValueError("--seed must be non-negative.")
     if args.batch_size < 1:
         raise ValueError("--batch-size must be positive.")
     if args.num_workers < 0:
         raise ValueError("--num-workers cannot be negative.")
+    if not 0 <= args.clean_prob <= 1:
+        raise ValueError("--clean-prob must be between 0 and 1.")
+    seed_everything(args.seed)
+
+    manifest = load_manifest(args.manifest)
+    if args.split:
+        manifest = manifest.loc[manifest["split"] == args.split].reset_index(drop=True)
+    if args.limit is not None:
+        manifest = stratified_limit(manifest, args.limit, args.seed)
+    if manifest.empty:
+        raise ValueError("No manifest rows remain after applying the split and limit filters.")
+
+    args.out = args.out or default_output(args.split, args.corrupt, args.seed)
+    in_tmp = args.out.resolve().is_relative_to((REPO_ROOT / "results/tmp").resolve())
+    temporary_output = args.corrupt != CLEAN or args.limit is not None or in_tmp
+    if temporary_output and not args.out.resolve().is_relative_to((REPO_ROOT / "results/tmp").resolve()):
+        raise ValueError("Temporary corruption and smoke-test outputs must be saved under results/tmp/.")
     if args.out.exists() and not args.overwrite:
         raise FileExistsError(f"Feature cache already exists: {args.out} (pass --overwrite to replace it)")
 
-    if args.apply_corruption and args.corruption not in (None, args.apply_corruption):
-        raise ValueError("--corruption and --apply-corruption must have the same value.")
-    corruption = args.apply_corruption or args.corruption
-    manifest = load_manifest(args.manifest, corruption)
-    if args.split:
-        manifest = manifest.loc[manifest["split"] == args.split].reset_index(drop=True)
-    if manifest.empty:
-        raise ValueError("No manifest rows remain after applying the split filter.")
     device = resolve_device(args.device)
     model, preprocess = load_clip_model(args.model, args.pretrained, device)
-    images = ManifestImages(manifest, args.root, preprocess, args.apply_corruption)
+    images = ManifestImages(
+        manifest,
+        args.root,
+        preprocess,
+        args.corrupt,
+        args.seed,
+        args.clean_prob,
+    )
+    generator = torch.Generator()
+    generator.manual_seed(args.seed)
     loader = DataLoader(
         images,
         batch_size=args.batch_size,
-        shuffle=False,
+        shuffle=args.shuffle,
+        generator=generator,
         num_workers=args.num_workers,
         pin_memory=device.type == "cuda",
     )
 
-    batches = []
+    feature_batches = []
+    index_batches = []
+    corruption_batches = []
     with torch.inference_mode():
-        for pixels in tqdm(loader, total=len(loader), desc="Extracting CLIP features"):
+        for indices, pixels, corruptions in tqdm(loader, total=len(loader), desc="Extracting CLIP features"):
             pixels = pixels.to(device, non_blocking=device.type == "cuda")
             features = model.encode_image(pixels).float()
             features = torch.nn.functional.normalize(features, p=2, dim=-1)
-            batches.append(features.cpu().numpy())
+            feature_batches.append(features.cpu().numpy())
+            index_batches.append(indices.numpy())
+            corruption_batches.extend(corruptions)
 
+    order = np.argsort(np.concatenate(index_batches))
+    features = np.concatenate(feature_batches)[order].astype(np.float32, copy=False)
+    applied_corruptions = np.asarray(corruption_batches, dtype=str)[order]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         args.out,
-        features=np.concatenate(batches).astype(np.float32, copy=False),
+        features=features,
         image_id=manifest["image_id"].astype(str).to_numpy(dtype=str),
         label=manifest["label"].to_numpy(dtype=np.int64),
         generator=manifest["generator"].astype(str).to_numpy(dtype=str),
         split=manifest["split"].astype(str).to_numpy(dtype=str),
-        corruption=manifest["corruption"].astype(str).to_numpy(dtype=str),
+        corruption=applied_corruptions,
         path=manifest["path"].astype(str).to_numpy(dtype=str),
         model=np.asarray(args.model),
         pretrained=np.asarray(args.pretrained),
         normalized=np.asarray(True),
+        seed=np.asarray(args.seed, dtype=np.int64),
+        temporary=np.asarray(temporary_output),
     )
     print(f"Saved {len(manifest):,} normalized feature vectors to {args.out} ({device}).")
 

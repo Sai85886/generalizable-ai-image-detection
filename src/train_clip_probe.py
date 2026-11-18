@@ -51,6 +51,9 @@ def load_archive(path: Path) -> dict[str, np.ndarray]:
         if missing:
             raise ValueError(f"Feature cache {path} is missing: {', '.join(sorted(missing))}")
         data = {key: archive[key] for key in FEATURE_KEYS}
+        for key in ("seed", "temporary"):
+            if key in archive.files:
+                data[key] = archive[key]
 
     if data["features"].ndim != 2 or data["features"].shape[1] == 0:
         raise ValueError(f"Expected a 2D feature matrix in {path}.")
@@ -68,12 +71,14 @@ def load_archive(path: Path) -> dict[str, np.ndarray]:
 
 def frame_for_split(data: dict[str, np.ndarray], split: str) -> tuple[np.ndarray, pd.DataFrame]:
     mask = data["split"].astype(str) == split
+    corruption = data["corruption"][mask].astype(str)
+    corruption = np.where(corruption == "n", "none", corruption)
     frame = pd.DataFrame(
         {
             "image_id": data["image_id"][mask].astype(str),
             "label": data["label"][mask].astype(np.int64),
             "generator": data["generator"][mask].astype(str),
-            "corruption": data["corruption"][mask].astype(str),
+            "corruption": corruption,
         }
     )
     return data["features"][mask].astype(np.float32, copy=False), frame
@@ -148,11 +153,6 @@ def main() -> None:
         seed = model["seed"]
         if args.seed is not None and args.seed != seed:
             raise ValueError(f"--seed {args.seed} does not match the saved probe seed {seed}.")
-        if (
-            evaluation_data["model"].item() != model["clip_model"]
-            or evaluation_data["pretrained"].item() != model["pretrained"]
-        ):
-            raise ValueError("Evaluation cache does not match the CLIP model used to fit this probe.")
         if (
             evaluation_data["model"].item() != model["clip_model"]
             or evaluation_data["pretrained"].item() != model["pretrained"]

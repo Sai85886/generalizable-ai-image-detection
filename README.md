@@ -41,33 +41,21 @@ python -m src.train_clip_probe --features features/clip_vitl14_clean.npz
 python -m src.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
 ```
 
-To evaluate a corruption without materializing another image dataset, apply the transform during feature loading. `--split test` keeps these runs on the held-out generators; supported settings are `jpeg_q95`, `jpeg_q75`, `jpeg_q50`, `jpeg_q30`, `blur_sigma1`, `blur_sigma2`, `blur_sigma3`, `resize_0p5`, and `resize_0p25`.
+The temporary PIL corruption adapter is centralized in `src/corruption_config.py`. It exposes `apply_corruption(img, name)` and a backend registration hook for replacing it with Gagan's implementation. Section 8 of the plan has no corruption levels, so smoke tests use the proposed temporary defaults: `jpeg_90`, `jpeg_75`, `jpeg_50`, `blur_1`, `blur_2`, `resize_0.5`, and `resize_0.25`. These settings are provisional and must be confirmed before full runs.
 
 ```bash
-python -m src.extract_clip_features --split test --apply-corruption jpeg_q75 \
-  --out features/clip_vitl14_jpeg_q75.npz
-python -m src.train_clip_probe \
-  --features features/clip_vitl14_jpeg_q75.npz \
-  --model checkpoints/clip_linear_probe_seed0.joblib --setting jpeg_q75
+# Required 100-image stratified smoke test; all temporary outputs stay in results/tmp/.
+python -m src.smoke_test_clip_robustness --device auto --limit 100
+
+# Full temporary runs are guarded and should only be enabled after parameter confirmation.
+CONFIRM_CORRUPTION_PARAMETERS=yes RUN_FULL_CLIP_ROBUSTNESS=yes ./run_all.sh
 ```
 
-To train the augmented probe, extract the augmented training images into a separate cache, then pass that cache using `--train-features`. The clean cache remains the source for validation and clean predictions:
+The augmented probe combines the clean training features with one seeded random view per training image. Each random view is clean with probability 0.5; otherwise one configured corruption is chosen. Seeds 0, 1, and 2 control the transform choices and training shuffle. The clean baseline is not rerun with different seeds. Temporary features, checkpoints, predictions, metrics, and plots are kept under the ignored `results/tmp/` directory, separate from final report tables.
 
-```bash
-python -m src.extract_clip_features \
-  --manifest /path/to/augmented_train_manifest.csv --root /path/to/augmented_images \
-  --corruption augmented \
-  --out features/clip_vitl14_augmented_train.npz
-python -m src.train_clip_probe \
-  --features features/clip_vitl14_clean.npz \
-  --train-features features/clip_vitl14_augmented_train.npz \
-  --save-model checkpoints/clip_linear_probe_augmented_seed0.joblib \
-  --setting augmented
-```
+Run `bash run_all.sh` for the smoke test. It runs the full temporary experiment only when both confirmation environment variables are explicitly set. Do not copy temporary robustness numbers into the final results section.
 
-Caches and checkpoints are excluded from git. Prediction and latency outputs are saved under `results/` for the report. A first full extraction may take a long time; keep the computer awake during the run.
-
-Seed-0 clean results and the ROC figure are in [`results/clip_baseline.md`](results/clip_baseline.md) and [`results/clip_roc_seed0.png`](results/clip_roc_seed0.png); the prediction file is [`results/preds/clip_clean_seed0.csv`](results/preds/clip_clean_seed0.csv), and latency measurements are appended to [`results/clip_latency.csv`](results/clip_latency.csv).
+Seed-0 clean results and the ROC figure are in [`results/clip_baseline.md`](results/clip_baseline.md) and [`results/clip_roc_seed0.png`](results/clip_roc_seed0.png); the prediction file is [`results/preds/clip_clean_seed0.csv`](results/preds/clip_clean_seed0.csv), latency measurements are in [`results/clip_latency.csv`](results/clip_latency.csv), and the combined draft section is [`results/clip_results.md`](results/clip_results.md).
 
 ## Data
 
