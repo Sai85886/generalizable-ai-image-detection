@@ -1,0 +1,2 @@
+image_id,device,seed,warmup,runs,mean_ms,median_ms,p95_ms,clip_model
+test_ADM_real_00000,mps,0,10,100,178.22495919186622,182.50012549106032,236.3285083032678,ViT-L-14-quickgelu

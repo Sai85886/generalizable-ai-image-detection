@@ -25,6 +25,50 @@ pip install -r requirements.txt
 
 Data, checkpoints, and cached features are not committed; keep them on the shared Google Drive / Kaggle dataset.
 
+## CLIP feature extraction and probe
+
+The CLIP baseline uses OpenCLIP's OpenAI-pretrained `ViT-L-14-quickgelu` image encoder, matching the activation used by those weights. Features are L2-normalized and cached locally; a logistic-regression probe is fit on the training features, with its decision threshold selected on validation data. The default manifest is `splits/manifest.csv`; the data root is detected from `data/processed` or `data/genimage_processed/processed` (or set `DATA_ROOT` explicitly).
+
+```bash
+# Extract/cache clean features (model weights are downloaded on the first run).
+python -m src.extract_clip_features --out features/clip_vitl14_clean.npz
+
+# Fit the seed-0 probe and write predictions in the shared results/preds format.
+python -m src.train_clip_probe --features features/clip_vitl14_clean.npz
+
+# Measure single-image CLIP-plus-probe latency (preprocessing and inference;
+# model loading and disk I/O excluded).
+python -m src.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
+```
+
+To evaluate a corruption without materializing another image dataset, apply the transform during feature loading. `--split test` keeps these runs on the held-out generators; supported settings are `jpeg_q95`, `jpeg_q75`, `jpeg_q50`, `jpeg_q30`, `blur_sigma1`, `blur_sigma2`, `blur_sigma3`, `resize_0p5`, and `resize_0p25`.
+
+```bash
+python -m src.extract_clip_features --split test --apply-corruption jpeg_q75 \
+  --out features/clip_vitl14_jpeg_q75.npz
+python -m src.train_clip_probe \
+  --features features/clip_vitl14_jpeg_q75.npz \
+  --model checkpoints/clip_linear_probe_seed0.joblib --setting jpeg_q75
+```
+
+To train the augmented probe, extract the augmented training images into a separate cache, then pass that cache using `--train-features`. The clean cache remains the source for validation and clean predictions:
+
+```bash
+python -m src.extract_clip_features \
+  --manifest /path/to/augmented_train_manifest.csv --root /path/to/augmented_images \
+  --corruption augmented \
+  --out features/clip_vitl14_augmented_train.npz
+python -m src.train_clip_probe \
+  --features features/clip_vitl14_clean.npz \
+  --train-features features/clip_vitl14_augmented_train.npz \
+  --save-model checkpoints/clip_linear_probe_augmented_seed0.joblib \
+  --setting augmented
+```
+
+Caches and checkpoints are excluded from git. Prediction and latency outputs are saved under `results/` for the report. A first full extraction may take a long time; keep the computer awake during the run.
+
+Seed-0 clean results and the ROC figure are in [`results/clip_baseline.md`](results/clip_baseline.md) and [`results/clip_roc_seed0.png`](results/clip_roc_seed0.png); the prediction file is [`results/preds/clip_clean_seed0.csv`](results/preds/clip_clean_seed0.csv), and latency measurements are appended to [`results/clip_latency.csv`](results/clip_latency.csv).
+
 ## Data
 
 The splits are frozen. `splits/manifest.csv` lists every image; `docs/data_report.md` has class balance and raw-image statistics.
