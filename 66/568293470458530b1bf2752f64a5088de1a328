@@ -1,0 +1,55 @@
+README.md
+  s_ae20bf45b62070::t_061de59af038c3 57-68
+src/data/dataset.py
+  s_ae20bf45b62070::t_e5914f3261056c 1-206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "autter_version": "1.6.9",
+  "base_commit_sha": "66568293470458530b1bf2752f64a5088de1a328",
+  "branch": "data/loader",
+  "prompts": {
+    "s_ae20bf45b62070": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "96dfde74-f339-41e2-ac4f-2d98a51af3e8",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Sudheer Bulusu <sreedattasudheer@gmail.com>",
+      "total_additions": 218,
+      "total_deletions": 0,
+      "accepted_lines": 218,
+      "overriden_lines": 0
+    }
+  },
+  "sessions": {
+    "s_ae20bf45b62070": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "96dfde74-f339-41e2-ac4f-2d98a51af3e8",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Sudheer Bulusu <sreedattasudheer@gmail.com>",
+      "stats": {
+        "total_additions": 218,
+        "total_deletions": 0,
+        "accepted_lines": 218,
+        "overriden_lines": 0,
+        "files": {
+          "README.md": {
+            "total_additions": 12,
+            "total_deletions": 0,
+            "accepted_lines": 12,
+            "overriden_lines": 0
+          },
+          "src/data/dataset.py": {
+            "total_additions": 206,
+            "total_deletions": 0,
+            "accepted_lines": 206,
+            "overriden_lines": 0
+          }
+        }
+      }
+    }
+  }
+}
