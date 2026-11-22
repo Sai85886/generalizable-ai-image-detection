@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.corruption_config import CLEAN, CORRUPTION_CONFIG
+from src.clip.corruption_config import CLEAN, CORRUPTION_CONFIG
 
 
 def parse_args() -> argparse.Namespace:

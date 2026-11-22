@@ -31,29 +31,29 @@ The CLIP baseline uses OpenCLIP's OpenAI-pretrained `ViT-L-14-quickgelu` image e
 
 ```bash
 # Extract/cache clean features (model weights are downloaded on the first run).
-python -m src.extract_clip_features --out features/clip_vitl14_clean.npz
+python -m src.clip.extract_clip_features --out features/clip_vitl14_clean.npz
 
 # Fit the seed-0 probe and write predictions in the shared results/preds format.
-python -m src.train_clip_probe --features features/clip_vitl14_clean.npz
+python -m src.clip.train_clip_probe --features features/clip_vitl14_clean.npz
 
 # Measure single-image CLIP-plus-probe latency (preprocessing and inference;
 # model loading and disk I/O excluded).
-python -m src.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
+python -m src.clip.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
 ```
 
-The temporary PIL corruption adapter is centralized in `src/corruption_config.py`. It exposes `apply_corruption(img, name)` and a backend registration hook for replacing it with Gagan's implementation. Section 8 of the plan has no corruption levels, so smoke tests use the proposed temporary defaults: `jpeg_90`, `jpeg_75`, `jpeg_50`, `blur_1`, `blur_2`, `resize_0.5`, and `resize_0.25`. These settings are provisional and must be confirmed before full runs.
+The plan's Section 7 defines the shared test conditions: JPEG quality 95, 75, 50, and 30; Gaussian blur sigma 1, 2, and 3; and downsampling by 0.5 and 0.25 followed by upsampling to 224x224. Their identifiers are `jpeg_95`, `jpeg_75`, `jpeg_50`, `jpeg_30`, `blur_1`, `blur_2`, `blur_3`, `resize_0.5`, and `resize_0.25`. The CLIP adapter in `src/clip/corruption_config.py` still uses temporary PIL implementations; coordinate with Gagan and replace its backend with the agreed shared implementation before collecting final cross-model robustness results.
 
 ```bash
 # Required 100-image stratified smoke test; all temporary outputs stay in results/tmp/.
-python -m src.smoke_test_clip_robustness --device auto --limit 100
+python -m src.clip.smoke_test_clip_robustness --device auto --limit 100
 
-# Full temporary runs are guarded and should only be enabled after parameter confirmation.
-CONFIRM_CORRUPTION_PARAMETERS=yes RUN_FULL_CLIP_ROBUSTNESS=yes ./run_all.sh
+# Full temporary runs are guarded by explicit parameter confirmation.
+CONFIRM_CORRUPTION_PARAMETERS=yes RUN_FULL_CLIP_ROBUSTNESS=yes ./scripts/run_clip.sh
 ```
 
-The augmented probe combines the clean training features with one seeded random view per training image. Each random view is clean with probability 0.5; otherwise one configured corruption is chosen. Seeds 0, 1, and 2 control the transform choices and training shuffle. The clean baseline is not rerun with different seeds. Temporary features, checkpoints, predictions, metrics, and plots are kept under the ignored `results/tmp/` directory, separate from final report tables.
+The augmented probe combines clean training features with one seeded random view per training image. Each random view is clean with probability 0.5; otherwise it uses one of the configured JPEG or blur transforms, as specified by the plan's augmentation ablation. Seeds 0, 1, and 2 control transform choices and training shuffle. The clean probe is fit once: logistic regression on fixed features is deterministic for this setup, so repeating it across seeds would not provide independent runs. Temporary features, checkpoints, predictions, metrics, and plots are kept under the ignored `results/tmp/` directory, separate from final report tables.
 
-Run `bash run_all.sh` for the smoke test. It runs the full temporary experiment only when both confirmation environment variables are explicitly set. Do not copy temporary robustness numbers into the final results section.
+Run `bash scripts/run_clip.sh` for the smoke test. It runs the full temporary experiment only when both confirmation environment variables are explicitly set. Do not copy temporary robustness numbers into the final results section.
 
 Seed-0 clean results and the ROC figure are in [`results/clip_baseline.md`](results/clip_baseline.md) and [`results/clip_roc_seed0.png`](results/clip_roc_seed0.png); the prediction file is [`results/preds/clip_clean_seed0.csv`](results/preds/clip_clean_seed0.csv), latency measurements are in [`results/clip_latency.csv`](results/clip_latency.csv), and the combined draft section is [`results/clip_results.md`](results/clip_results.md).
 

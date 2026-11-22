@@ -1,8 +1,7 @@
-"""Temporary corruption settings and the swappable image-transform adapter.
+"""Plan-aligned corruption settings and the temporary swappable adapter.
 
-TEMPORARY PIL transforms are for smoke testing only. Confirm the settings with
-the group and replace the active backend with Gagan's implementation before any
-final robustness runs or tables.
+The PIL implementation remains temporary until it is replaced by the shared
+corruption implementation used by every model.
 """
 
 from __future__ import annotations
@@ -21,17 +20,22 @@ ACTIVE_BACKEND = "temporary_pil"
 CLEAN = "none"
 RANDOM = "random"
 
-# Section 8 does not list levels, so use the user's proposed defaults.
-# These remain temporary until the group confirms them.
+# Section 7 defines these test corruptions. Keep augmentation limited to JPEG
+# and blur, as specified by the plan's augmentation ablation.
 CORRUPTION_CONFIG: dict[str, dict[str, int | float | str]] = {
-    "jpeg_90": {"kind": "jpeg", "quality": 90},
+    "jpeg_95": {"kind": "jpeg", "quality": 95},
     "jpeg_75": {"kind": "jpeg", "quality": 75},
     "jpeg_50": {"kind": "jpeg", "quality": 50},
+    "jpeg_30": {"kind": "jpeg", "quality": 30},
     "blur_1": {"kind": "blur", "sigma": 1.0},
     "blur_2": {"kind": "blur", "sigma": 2.0},
+    "blur_3": {"kind": "blur", "sigma": 3.0},
     "resize_0.5": {"kind": "resize", "scale": 0.5},
     "resize_0.25": {"kind": "resize", "scale": 0.25},
 }
+TRAIN_AUGMENTATION_CORRUPTIONS = tuple(
+    name for name, params in CORRUPTION_CONFIG.items() if params["kind"] in {"jpeg", "blur"}
+)
 
 CorruptionApplier = Callable[[Image.Image, str], Image.Image]
 _BACKENDS: dict[str, CorruptionApplier] = {}
@@ -118,4 +122,4 @@ def choose_corruption(rng: random.Random, clean_probability: float) -> str:
         raise ValueError("clean_probability must be between 0 and 1.")
     if rng.random() < clean_probability:
         return CLEAN
-    return rng.choice(tuple(CORRUPTION_CONFIG))
+    return rng.choice(TRAIN_AUGMENTATION_CORRUPTIONS)

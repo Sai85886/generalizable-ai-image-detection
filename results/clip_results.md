@@ -2,7 +2,7 @@
 
 ## Method
 
-We use OpenAI-pretrained OpenCLIP `ViT-L-14-quickgelu` as a frozen image encoder and L2-normalize its image features. A logistic-regression probe is fit on the frozen Stable Diffusion v1.4 training split; its decision threshold is selected on the Stable Diffusion v1.4 validation split by maximizing validation accuracy. The frozen manifest contains 10,000 real and 10,000 generated training images, 1,000 per class for validation, and 2,000 per class for each held-out test generator. The clean baseline is a single seed-0 run.
+We use OpenAI-pretrained OpenCLIP `ViT-L-14-quickgelu` as a frozen image encoder and L2-normalize its image features. A logistic-regression probe is fit on the frozen Stable Diffusion v1.4 training split; its decision threshold is selected on the Stable Diffusion v1.4 validation split by maximizing validation accuracy. The frozen manifest contains 10,000 real and 10,000 generated training images, 1,000 per class for validation, and 2,000 per class for each held-out test generator. The clean probe is fit once on the fixed cached features. Logistic regression is deterministic for this setup, so rerunning it with different seeds does not produce independent clean-baseline variation.
 
 ## Clean results
 
@@ -17,7 +17,7 @@ These are the measured seed-0 clean results. They are not a mean over seeds.
 
 ## Robustness
 
-Corrupted-test AUROC, accuracy, and change from the clean baseline: **[pending confirmed corruption settings and final runs]**.
+The plan specifies JPEG quality 95/75/50/30, Gaussian blur sigma 1/2/3, and downsampling by 0.5/0.25 followed by upsampling. Corrupted-test AUROC, accuracy, and change from the clean baseline: **[pending integration with the shared corruption implementation and final runs]**.
 
 ## Augmentation effect
 

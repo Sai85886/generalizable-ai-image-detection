@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.clip_utils import default_data_root, default_manifest
-from src.corruption_config import CORRUPTION_CONFIG, output_slug
-from src.extract_clip_features import load_manifest, stratified_limit
+from src.clip.clip_utils import default_data_root, default_manifest
+from src.clip.corruption_config import CORRUPTION_CONFIG, output_slug
+from src.clip.extract_clip_features import load_manifest, stratified_limit
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SMOKE_ROOT = REPO_ROOT / "results" / "tmp" / "smoke"
 
 
@@ -53,13 +53,13 @@ def main() -> None:
     common = [
         sys.executable,
         "-m",
-        "src.extract_clip_features",
+        "src.clip.extract_clip_features",
         "--root",
         str(root),
         "--device",
         args.device,
         "--batch-size",
-        "32",
+        "16",
         "--num-workers",
         "0",
         "--overwrite",
@@ -127,7 +127,7 @@ def main() -> None:
         [
             sys.executable,
             "-m",
-            "src.train_augmented_clip_probe",
+            "src.clip.train_augmented_clip_probe",
             "--clean-features",
             "features/clip_vitl14_clean.npz",
             "--augmented-features",
@@ -145,7 +145,7 @@ def main() -> None:
     eval_common = [
         sys.executable,
         "-m",
-        "src.evaluate_clip_robustness",
+        "src.clip.evaluate_clip_robustness",
         "--clean-features",
         str(clean_features),
         "--seed",
@@ -170,12 +170,17 @@ def main() -> None:
                 ]
             )
 
-    expected_prediction_files = 2 * (1 + len(CORRUPTION_CONFIG))
-    actual_prediction_files = len(list((SMOKE_ROOT / "preds").glob("*.csv")))
-    if actual_prediction_files != expected_prediction_files:
-        raise RuntimeError(
-            f"Expected {expected_prediction_files} smoke prediction files, got {actual_prediction_files}."
-        )
+    expected_prediction_files = {
+        f"clip_{model}_{output_slug(corruption)}_seed0.csv"
+        for model in ("clean", "augmented")
+        for corruption in ("none", *CORRUPTION_CONFIG)
+    }
+    prediction_dir = SMOKE_ROOT / "preds"
+    missing_predictions = sorted(
+        name for name in expected_prediction_files if not (prediction_dir / name).is_file()
+    )
+    if missing_predictions:
+        raise RuntimeError(f"Smoke predictions are missing: {', '.join(missing_predictions)}.")
 
     test_count = len(test_rows)
     train_count = len(train_rows)
@@ -184,7 +189,8 @@ def main() -> None:
     print(f"Smoke test passed: {args.limit} manifest test images and {args.limit} manifest train images.")
     print(f"Temporary smoke outputs: {SMOKE_ROOT}")
     print(
-        "Rough MPS estimate for full proposed run (7 corruptions x test + 3 augmented train seeds): "
+        f"Rough MPS estimate for full proposed run ({len(CORRUPTION_CONFIG)} corruptions x test "
+        "+ 3 augmented train seeds): "
         f"{(test_estimate + train_estimate) / 3600:.1f} hours "
         f"(excluding final plotting; estimate scales measured 100-image run times)."
     )

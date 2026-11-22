@@ -1,8 +1,8 @@
 """Fit or apply a logistic-regression probe to cached CLIP features.
 
 Usage:
-    python -m src.train_clip_probe
-    python -m src.train_clip_probe --features features/clip_vitl14_jpeg_q75.npz \
+    python -m src.clip.train_clip_probe
+    python -m src.clip.train_clip_probe --features features/clip_vitl14_jpeg_q75.npz \
         --model checkpoints/clip_linear_probe_seed0.joblib --setting jpeg_q75 --seed 0
 """
 

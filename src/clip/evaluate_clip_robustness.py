@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, roc_auc_score
 
-from src.corruption_config import CLEAN, CORRUPTION_CONFIG, output_slug
-from src.train_clip_probe import frame_for_split, load_archive
+from src.clip.corruption_config import CLEAN, CORRUPTION_CONFIG, output_slug
+from src.clip.train_clip_probe import frame_for_split, load_archive
 
 
 def parse_args() -> argparse.Namespace:

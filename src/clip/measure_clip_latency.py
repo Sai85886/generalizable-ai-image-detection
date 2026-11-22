@@ -10,7 +10,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from src.clip_utils import (
+from src.clip.clip_utils import (
     default_data_root,
     default_manifest,
     load_clip_model,

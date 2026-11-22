@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from src.corruption_config import seed_everything
-from src.train_clip_probe import frame_for_split, load_archive, validation_threshold
+from src.clip.corruption_config import seed_everything
+from src.clip.train_clip_probe import frame_for_split, load_archive, validation_threshold
 
 
 def parse_args() -> argparse.Namespace:

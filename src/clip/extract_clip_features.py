@@ -11,7 +11,7 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 from tqdm import tqdm
 
-from src.clip_utils import (
+from src.clip.clip_utils import (
     DEFAULT_MODEL,
     DEFAULT_PRETRAINED,
     REPO_ROOT,
@@ -20,7 +20,7 @@ from src.clip_utils import (
     load_clip_model,
     resolve_device,
 )
-from src.corruption_config import (
+from src.clip.corruption_config import (
     CLEAN,
     CORRUPTION_CONFIG,
     RANDOM,
