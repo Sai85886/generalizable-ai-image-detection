@@ -2,6 +2,7 @@
 /data/
 checkpoints/
 features/
+/results/tmp/
 *.pt
 *.pth
 *.ckpt

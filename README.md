@@ -25,6 +25,38 @@ pip install -r requirements.txt
 
 Data, checkpoints, and cached features are not committed; keep them on the shared Google Drive / Kaggle dataset.
 
+## CLIP feature extraction and probe
+
+The CLIP baseline uses OpenCLIP's OpenAI-pretrained `ViT-L-14-quickgelu` image encoder, matching the activation used by those weights. Features are L2-normalized and cached locally; a logistic-regression probe is fit on the training features, with its decision threshold selected on validation data. The default manifest is `splits/manifest.csv`; the data root is detected from `data/processed` or `data/genimage_processed/processed` (or set `DATA_ROOT` explicitly).
+
+```bash
+# Extract/cache clean features (model weights are downloaded on the first run).
+python -m src.clip.extract_clip_features --out features/clip_vitl14_clean.npz
+
+# Fit the seed-0 probe and write predictions in the shared results/preds format.
+python -m src.clip.train_clip_probe --features features/clip_vitl14_clean.npz
+
+# Measure single-image CLIP-plus-probe latency (preprocessing and inference;
+# model loading and disk I/O excluded).
+python -m src.clip.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
+```
+
+The plan's Section 7 defines the shared test conditions: JPEG quality 95, 75, 50, and 30; Gaussian blur sigma 1, 2, and 3; and downsampling by 0.5 and 0.25 followed by upsampling to 224x224. Their identifiers are `jpeg_95`, `jpeg_75`, `jpeg_50`, `jpeg_30`, `blur_1`, `blur_2`, `blur_3`, `resize_0.5`, and `resize_0.25`. The CLIP adapter in `src/clip/corruption_config.py` still uses temporary PIL implementations; coordinate with Gagan and replace its backend with the agreed shared implementation before collecting final cross-model robustness results.
+
+```bash
+# Required 100-image stratified smoke test; all temporary outputs stay in results/tmp/.
+python -m src.clip.smoke_test_clip_robustness --device auto --limit 100
+
+# Full temporary runs are guarded by explicit parameter confirmation.
+CONFIRM_CORRUPTION_PARAMETERS=yes RUN_FULL_CLIP_ROBUSTNESS=yes ./scripts/run_clip.sh
+```
+
+The augmented probe combines clean training features with one seeded random view per training image. Each random view is clean with probability 0.5; otherwise it uses one of the configured JPEG or blur transforms, as specified by the plan's augmentation ablation. Seeds 0, 1, and 2 control transform choices and training shuffle. The clean probe is fit once: logistic regression on fixed features is deterministic for this setup, so repeating it across seeds would not provide independent runs. Temporary features, checkpoints, predictions, metrics, and plots are kept under the ignored `results/tmp/` directory, separate from final report tables.
+
+Run `bash scripts/run_clip.sh` for the smoke test. It runs the full temporary experiment only when both confirmation environment variables are explicitly set. Do not copy temporary robustness numbers into the final results section.
+
+Seed-0 clean results and the ROC figure are in [`results/clip_baseline.md`](results/clip_baseline.md) and [`results/clip_roc_seed0.png`](results/clip_roc_seed0.png); the prediction file is [`results/preds/clip_clean_seed0.csv`](results/preds/clip_clean_seed0.csv), latency measurements are in [`results/clip_latency.csv`](results/clip_latency.csv), and the combined draft section is [`results/clip_results.md`](results/clip_results.md).
+
 ## Data
 
 The splits are frozen. `splits/manifest.csv` lists every image; `docs/data_report.md` has class balance and raw-image statistics.
