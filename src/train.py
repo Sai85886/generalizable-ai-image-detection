@@ -114,8 +114,8 @@ def train_one_epoch(model, loader, optimizer, criterion, device, use_amp):
     model.train()
     total_loss, n = 0.0, 0
     for batch in tqdm(loader, desc="train", leave=False):
-        images = batch["image"].to(device, non_blocking=True)
-        labels = batch["label"].float().to(device, non_blocking=True).unsqueeze(1)
+        images = batch["image"].to(device, non_blocking=device.type == "cuda")
+        labels = batch["label"].float().to(device, non_blocking=device.type == "cuda").unsqueeze(1)
         optimizer.zero_grad(set_to_none=True)
         with amp_context(device, use_amp):
             logits = model(images)
@@ -133,7 +133,7 @@ def predict_loader(model, loader, device, use_amp) -> pd.DataFrame:
     model.eval()
     rows = []
     for batch in tqdm(loader, desc="predict", leave=False):
-        images = batch["image"].to(device, non_blocking=True)
+        images = batch["image"].to(device, non_blocking=device.type == "cuda")
         with amp_context(device, use_amp):
             logits = model(images)
         probs = torch.sigmoid(logits.float().squeeze(1)).cpu().numpy()
