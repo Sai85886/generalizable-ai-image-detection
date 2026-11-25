@@ -1,8 +1,11 @@
 """Shared training script for ResNet-18 and ViT-Tiny.
 
-Uses timm ImageNet-pretrained models, auto-selects MPS/CUDA/CPU, mixed precision,
-checkpoint resume, and Weights & Biases logging. Writes prediction CSVs in the
-shared format Gagan's evaluator reads.
+Uses Sudheer's shared loader (`src.data.dataset`), timm models, auto-selects
+MPS/CUDA/CPU, mixed precision, checkpoint resume, and Weights & Biases logging.
+Writes prediction CSVs in the shared format Gagan's evaluator reads.
+
+Normalization comes from each model's timm pretrained_cfg (ImageNet for ResNet-18,
+0.5/0.5 for ViT-Tiny). Augmentation uses RandomBlurJPEG with JPEG quality U[30, 100].
 
 Usage:
     caffeinate -i python -m src.train --model resnet18 --seed 0 --setting clean
@@ -17,7 +20,6 @@ Prediction files:
 from __future__ import annotations
 
 import argparse
-import os
 import random
 import sys
 from pathlib import Path
@@ -32,7 +34,14 @@ from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.dataset import GenImageDataset, build_transforms, collate_batch
+from src.data.dataset import (
+    GenImageDataset,
+    MANIFEST,
+    build_transform,
+    load_manifest,
+    make_loader,
+    norm_stats,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO / "configs" / "train.yaml"
@@ -86,19 +95,17 @@ def build_optimizer(model: nn.Module, cfg: dict) -> torch.optim.Optimizer:
 
 def amp_context(device: torch.device, enabled: bool):
     if not enabled or device.type == "cpu":
-        # nullcontext without importing contextlib at module level for clarity
         from contextlib import nullcontext
         return nullcontext()
-    dtype = torch.float16
-    return torch.autocast(device_type=device.type, dtype=dtype)
+    return torch.autocast(device_type=device.type, dtype=torch.float16)
 
 
 def train_one_epoch(model, loader, optimizer, criterion, device, use_amp):
     model.train()
     total_loss, n = 0.0, 0
-    for images, labels, _ in tqdm(loader, desc="train", leave=False):
-        images = images.to(device, non_blocking=True)
-        labels = labels.to(device, non_blocking=True).unsqueeze(1)
+    for batch in tqdm(loader, desc="train", leave=False):
+        images = batch["image"].to(device, non_blocking=True)
+        labels = batch["label"].float().to(device, non_blocking=True).unsqueeze(1)
         optimizer.zero_grad(set_to_none=True)
         with amp_context(device, use_amp):
             logits = model(images)
@@ -115,17 +122,20 @@ def train_one_epoch(model, loader, optimizer, criterion, device, use_amp):
 def predict_loader(model, loader, device, use_amp) -> pd.DataFrame:
     model.eval()
     rows = []
-    for images, labels, meta in tqdm(loader, desc="predict", leave=False):
-        images = images.to(device, non_blocking=True)
+    for batch in tqdm(loader, desc="predict", leave=False):
+        images = batch["image"].to(device, non_blocking=True)
         with amp_context(device, use_amp):
             logits = model(images)
         probs = torch.sigmoid(logits.float().squeeze(1)).cpu().numpy()
+        labels = batch["label"]
+        if torch.is_tensor(labels):
+            labels = labels.tolist()
         for i, score in enumerate(probs):
             rows.append({
-                "image_id": meta["image_id"][i],
-                "generator": meta["generator"][i],
+                "image_id": batch["image_id"][i],
+                "generator": batch["generator"][i],
                 "score": float(score),
-                "label": int(meta["label"][i]),
+                "label": int(labels[i]),
             })
     return pd.DataFrame(rows)
 
@@ -167,22 +177,39 @@ def write_predictions(df: pd.DataFrame, model_key: str, setting: str, seed: int,
     return path
 
 
-def make_loaders(cfg, setting: str, limit: int | None):
-    train_tf = build_transforms(setting=setting, train=True)
-    eval_tf = build_transforms(setting="clean", train=False)
+def _limited_loader(split: str, mean, std, *, train: bool, augment: bool,
+                    batch_size: int, num_workers: int, seed: int, limit: int):
+    """Smoke-test helper: same contract as make_loader but caps rows."""
+    df = load_manifest(split).iloc[:limit].reset_index(drop=True)
+    ds = GenImageDataset(df, build_transform(mean, std, train=train, augment=augment))
+    return DataLoader(
+        ds,
+        batch_size=batch_size,
+        shuffle=train,
+        drop_last=train and len(ds) >= batch_size,
+        num_workers=num_workers,
+        persistent_workers=num_workers > 0,
+        pin_memory=torch.cuda.is_available(),
+        generator=torch.Generator().manual_seed(seed),
+    )
+
+
+def make_loaders(model, cfg, setting: str, seed: int, limit: int | None):
+    mean, std = norm_stats(model)
     bs = int(cfg["batch_size"])
     nw = int(cfg.get("num_workers", 0))
+    augment = setting == "aug"
+    common = dict(mean=mean, std=std, batch_size=bs, num_workers=nw, seed=seed)
 
-    train_ds = GenImageDataset(split="train", transform=train_tf, limit=limit)
-    val_ds = GenImageDataset(split="val", transform=eval_tf, limit=limit)
-    test_ds = GenImageDataset(split="test", transform=eval_tf, limit=limit)
-
-    common = dict(batch_size=bs, num_workers=nw, collate_fn=collate_batch,
-                  pin_memory=False)
-    train_loader = DataLoader(train_ds, shuffle=True, **common)
-    val_loader = DataLoader(val_ds, shuffle=False, **common)
-    test_loader = DataLoader(test_ds, shuffle=False, **common)
-    return train_loader, val_loader, test_loader
+    if limit is not None:
+        train_loader = _limited_loader("train", train=True, augment=augment, limit=limit, **common)
+        val_loader = _limited_loader("val", train=False, augment=False, limit=limit, **common)
+        test_loader = _limited_loader("test", train=False, augment=False, limit=limit, **common)
+    else:
+        train_loader = make_loader("train", train=True, augment=augment, **common)
+        val_loader = make_loader("val", train=False, **common)
+        test_loader = make_loader("test", train=False, **common)
+    return train_loader, val_loader, test_loader, mean, std
 
 
 def init_wandb(args, cfg, device):
@@ -193,7 +220,7 @@ def init_wandb(args, cfg, device):
     except ImportError:
         print("wandb not installed; continuing without it", file=sys.stderr)
         return None
-    run = wandb.init(
+    return wandb.init(
         project=args.wandb_project,
         name=f"{args.model}_{args.setting}_seed{args.seed}",
         config={
@@ -205,13 +232,16 @@ def init_wandb(args, cfg, device):
         },
         reinit=True,
     )
-    return run
 
 
 def run_eval(model, val_loader, test_loader, device, use_amp, args):
     val_df = predict_loader(model, val_loader, device, use_amp)
     test_df = predict_loader(model, test_loader, device, use_amp)
-    auroc = roc_auc_score(val_df["label"], val_df["score"]) if val_df["label"].nunique() > 1 else float("nan")
+    auroc = (
+        roc_auc_score(val_df["label"], val_df["score"])
+        if val_df["label"].nunique() > 1
+        else float("nan")
+    )
     print(f"Val AUROC: {auroc:.4f}")
     for gen, part in test_df.groupby("generator"):
         if part["label"].nunique() < 2:
@@ -230,10 +260,15 @@ def train(args, cfg):
 
     timm_name = resolve_timm_name(cfg, args.model)
     model = build_model(timm_name, pretrained=not args.no_pretrained).to(device)
+    mean, std = norm_stats(model)
+    print(f"Normalization mean={mean} std={std}")
+
     optimizer = build_optimizer(model, cfg)
     criterion = nn.BCEWithLogitsLoss()
 
-    train_loader, val_loader, test_loader = make_loaders(cfg, args.setting, args.limit)
+    train_loader, val_loader, test_loader, _, _ = make_loaders(
+        model, cfg, args.setting, args.seed, args.limit
+    )
 
     ckpt_stem = f"{args.model}_{args.setting}_seed{args.seed}"
     best_path = CHECKPOINTS / f"{ckpt_stem}_best.pt"
@@ -243,7 +278,11 @@ def train(args, cfg):
     best_auroc = -1.0
     epochs_no_improve = 0
 
-    resume_path = Path(args.resume) if args.resume else (last_path if args.resume_auto and last_path.exists() else None)
+    resume_path = (
+        Path(args.resume)
+        if args.resume
+        else (last_path if args.resume_auto and last_path.exists() else None)
+    )
     if resume_path is not None:
         print(f"Resuming from {resume_path}")
         ckpt = load_checkpoint(resume_path, model, optimizer, device)
@@ -281,6 +320,8 @@ def train(args, cfg):
             "timm_name": timm_name,
             "setting": args.setting,
             "seed": args.seed,
+            "norm_mean": mean,
+            "norm_std": std,
             "config": cfg,
         }
         save_checkpoint(last_path, payload)
@@ -345,14 +386,8 @@ def main():
     if args.epochs is not None:
         cfg["epochs"] = args.epochs
 
-    # Fail early with a clear message if processed images are missing.
-    data_root = Path(os.environ.get("DATA_ROOT", REPO / "data"))
-    sample = data_root / "processed"
-    if not args.eval_only and not sample.exists() and args.limit is None:
-        # Still allow --limit smoke tests against missing data to error in Dataset
-        pass
-    if not (REPO / "splits" / "manifest.csv").exists():
-        raise FileNotFoundError("splits/manifest.csv missing")
+    if not MANIFEST.exists():
+        raise FileNotFoundError(f"Missing manifest at {MANIFEST}")
 
     train(args, cfg)
 

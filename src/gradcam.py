@@ -1,7 +1,8 @@
 """Grad-CAM visualizations for ResNet-18.
 
 Loads a trained checkpoint and saves heatmaps for correct and incorrect
-predictions on validation / held-out generators.
+predictions on validation / held-out generators. Uses Sudheer's shared loader
+for scoring, with normalization from the model's timm pretrained_cfg.
 
 Usage:
     python -m src.gradcam --checkpoint checkpoints/resnet18_clean_seed0_best.pt
@@ -11,7 +12,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -24,17 +24,9 @@ from PIL import Image
 from pytorch_grad_cam import GradCAM
 from pytorch_grad_cam.utils.image import show_cam_on_image
 from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
-from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.dataset import (
-    DATA_ROOT,
-    IMAGENET_MEAN,
-    IMAGENET_STD,
-    GenImageDataset,
-    build_transforms,
-    collate_batch,
-)
+from src.data.dataset import DATA_ROOT, MANIFEST, build_transform, make_loader, norm_stats
 from src.train import get_device, load_checkpoint, load_config, resolve_timm_name
 
 REPO = Path(__file__).resolve().parents[1]
@@ -42,12 +34,10 @@ DEFAULT_CONFIG = REPO / "configs" / "train.yaml"
 OUT_DIR = REPO / "results" / "gradcam"
 
 
-def denormalize(tensor: torch.Tensor) -> np.ndarray:
-    """CHW ImageNet-normalized tensor → HWC float RGB in [0, 1]."""
+def denormalize(tensor: torch.Tensor, mean, std) -> np.ndarray:
+    """CHW normalized tensor → HWC float RGB in [0, 1]."""
     img = tensor.detach().cpu().numpy().transpose(1, 2, 0)
-    mean = np.array(IMAGENET_MEAN)
-    std = np.array(IMAGENET_STD)
-    img = img * std + mean
+    img = img * np.asarray(std) + np.asarray(mean)
     return np.clip(img, 0, 1).astype(np.float32)
 
 
@@ -55,7 +45,6 @@ def find_target_layer(model: nn.Module):
     """Last conv block for ResNet-style timm models."""
     if hasattr(model, "layer4"):
         return model.layer4[-1]
-    # Fallback: last Conv2d in the network
     last = None
     for m in model.modules():
         if isinstance(m, nn.Conv2d):
@@ -69,19 +58,23 @@ def find_target_layer(model: nn.Module):
 def score_dataset(model, loader, device):
     model.eval()
     rows = []
-    for images, labels, meta in tqdm(loader, desc="score"):
-        images = images.to(device)
+    for batch in tqdm(loader, desc="score"):
+        images = batch["image"].to(device)
         logits = model(images)
         probs = torch.sigmoid(logits.float().squeeze(1)).cpu().numpy()
+        labels = batch["label"]
+        if torch.is_tensor(labels):
+            labels = labels.tolist()
         for i, score in enumerate(probs):
+            label = int(labels[i])
             pred = int(score >= 0.5)
             rows.append({
-                "image_id": meta["image_id"][i],
-                "generator": meta["generator"][i],
-                "label": int(meta["label"][i]),
+                "image_id": batch["image_id"][i],
+                "generator": batch["generator"][i],
+                "label": label,
                 "score": float(score),
                 "pred": pred,
-                "correct": pred == int(meta["label"][i]),
+                "correct": pred == label,
             })
     return pd.DataFrame(rows)
 
@@ -103,22 +96,21 @@ def pick_examples(scored: pd.DataFrame, per_class: int):
     return pd.concat(picks, ignore_index=True)
 
 
-def run_gradcam(model, image_ids, data_root, out_dir, device):
+def run_gradcam(model, image_ids, mean, std, out_dir, device):
     model.eval()
     target_layer = find_target_layer(model)
-    transform = build_transforms(setting="clean", train=False)
-    manifest = pd.read_csv(REPO / "splits" / "manifest.csv").set_index("image_id")
+    transform = build_transform(mean, std, train=False)
+    manifest = pd.read_csv(MANIFEST).set_index("image_id")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with GradCAM(model=model, target_layers=[target_layer]) as cam:
         for image_id in tqdm(image_ids, desc="gradcam"):
             row = manifest.loc[image_id]
-            path = Path(data_root) / row.path
+            path = DATA_ROOT / row.path
             pil = Image.open(path).convert("RGB")
             tensor = transform(pil).unsqueeze(0).to(device)
-            rgb = denormalize(tensor[0])
+            rgb = denormalize(tensor[0], mean, std)
 
-            # Binary head: target class index 0 (the single logit)
             grayscale = cam(input_tensor=tensor, targets=[ClassifierOutputTarget(0)])
             overlay = show_cam_on_image(rgb, grayscale[0], use_rgb=True)
 
@@ -146,6 +138,7 @@ def parse_args():
                    help="Examples per (generator, correct/incorrect) bucket")
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--num-workers", type=int, default=0)
     return p.parse_args()
 
 
@@ -156,15 +149,16 @@ def main():
     timm_name = resolve_timm_name(cfg, args.model)
     model = timm.create_model(timm_name, pretrained=False, num_classes=1).to(device)
     load_checkpoint(Path(args.checkpoint), model, device=device)
+    mean, std = norm_stats(model)
 
-    generators = [args.generator] if args.generator else None
-    ds = GenImageDataset(
-        split=args.split,
-        generators=generators,
-        transform=build_transforms(train=False),
+    loader = make_loader(
+        args.split,
+        mean,
+        std,
+        generator=args.generator,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
     )
-    loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False,
-                        collate_fn=collate_batch, num_workers=0)
     scored = score_dataset(model, loader, device)
     picks = pick_examples(scored, args.per_class)
     print(f"Selected {len(picks)} images "
@@ -172,8 +166,7 @@ def main():
 
     tag = args.generator or args.split
     out_dir = args.out or (OUT_DIR / f"{args.model}_{tag}")
-    data_root = Path(os.environ.get("DATA_ROOT", DATA_ROOT))
-    run_gradcam(model, picks["image_id"].tolist(), data_root, out_dir, device)
+    run_gradcam(model, picks["image_id"].tolist(), mean, std, out_dir, device)
 
     picks.to_csv(out_dir / "selected.csv", index=False)
     print(f"Saved figures to {out_dir}")

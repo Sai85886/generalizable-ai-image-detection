@@ -17,4 +17,5 @@ models:
 
 # Prediction / checkpoint naming uses these short model keys.
 default_model: resnet18
-default_setting: clean   # clean | aug
+default_setting: clean   # clean | aug (aug = blur + JPEG q 30-100 via src.data.dataset)
+# Normalization: taken from timm pretrained_cfg via norm_stats(model), not hard-coded.
