@@ -1,0 +1,21 @@
+# Shared training budget for ResNet-18 and ViT-Tiny (matched compute).
+# Learning rate may be tuned on validation only; do not look at test.
+
+image_size: 224
+batch_size: 64
+epochs: 15
+lr: 1.0e-4
+weight_decay: 0.01
+optimizer: adamw
+num_workers: 0          # safer default on macOS / MPS
+patience: 5             # early stop on val AUROC
+amp: true
+
+models:
+  resnet18: resnet18
+  vit_tiny: vit_tiny_patch16_224
+
+# Prediction / checkpoint naming uses these short model keys.
+default_model: resnet18
+default_setting: clean   # clean | aug (aug = blur + JPEG q 30-100 via src.data.dataset)
+# Normalization: taken from timm pretrained_cfg via norm_stats(model), not hard-coded.
