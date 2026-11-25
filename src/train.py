@@ -11,9 +11,12 @@ Usage:
     caffeinate -i python -m src.train --model resnet18 --seed 0 --setting clean
     python -m src.train --model resnet18 --seed 0 --eval-only \\
         --checkpoint checkpoints/resnet18_clean_seed0_best.pt
+    python -m src.train --model resnet18 --seed 0 --eval-only \\
+        --corruption jpeg_75 --checkpoint checkpoints/resnet18_clean_seed0_best.pt
 
 Prediction files:
-    results/preds/<model>_<setting>_seed<k>.csv
+    results/preds/<model>_<setting>_seed<k>.csv                  # clean eval
+    results/preds/<model>_<setting>_<corruption>_seed<k>.csv     # corrupted eval
     columns: image_id, generator, corruption, seed, score, label
 """
 
@@ -22,6 +25,7 @@ from __future__ import annotations
 import argparse
 import random
 import sys
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +38,12 @@ from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
+from src.clip.corruption_config import (
+    CLEAN,
+    CORRUPTION_CONFIG,
+    apply_corruption,
+    output_slug,
+)
 from src.data.dataset import (
     GenImageDataset,
     MANIFEST,
@@ -164,24 +174,70 @@ def load_checkpoint(path: Path, model, optimizer=None, device=None):
     return ckpt
 
 
+def pred_path(model_key: str, setting: str, seed: int, corruption: str = CLEAN) -> Path:
+    """Clean evals keep the short name; corrupted evals include the corruption slug."""
+    if corruption in (None, CLEAN):
+        return PREDS / f"{model_key}_{setting}_seed{seed}.csv"
+    return PREDS / f"{model_key}_{setting}_{output_slug(corruption)}_seed{seed}.csv"
+
+
 def write_predictions(df: pd.DataFrame, model_key: str, setting: str, seed: int,
-                      corruption: str = "none"):
+                      corruption: str = CLEAN):
     PREDS.mkdir(parents=True, exist_ok=True)
     out = df.copy()
-    out["corruption"] = corruption
+    out["corruption"] = corruption if corruption is not None else CLEAN
     out["seed"] = seed
     out = out[["image_id", "generator", "corruption", "seed", "score", "label"]]
-    path = PREDS / f"{model_key}_{setting}_seed{seed}.csv"
+    path = pred_path(model_key, setting, seed, out["corruption"].iloc[0])
     out.to_csv(path, index=False)
     print(f"Wrote {path} ({len(out)} rows)")
     return path
 
 
-def _limited_loader(split: str, mean, std, *, train: bool, augment: bool,
-                    batch_size: int, num_workers: int, seed: int, limit: int):
-    """Smoke-test helper: same contract as make_loader but caps rows."""
-    df = load_manifest(split).iloc[:limit].reset_index(drop=True)
-    ds = GenImageDataset(df, build_transform(mean, std, train=train, augment=augment))
+def stratified_sample(df: pd.DataFrame, limit: int, seed: int) -> pd.DataFrame:
+    """Balanced real/fake sample so --limit smoke tests are not one-class."""
+    if limit <= 0:
+        raise ValueError("--limit must be positive")
+    if len(df) <= limit:
+        return df.sample(frac=1, random_state=seed).reset_index(drop=True)
+
+    n_pos = limit // 2
+    n_neg = limit - n_pos
+    parts = []
+    rng = np.random.RandomState(seed)
+    for label, n in ((0, n_neg), (1, n_pos)):
+        sub = df[df.label == label]
+        if len(sub) < n:
+            raise ValueError(
+                f"Need {n} images with label={label} for --limit {limit}, found {len(sub)}"
+            )
+        idx = rng.choice(sub.index.to_numpy(), size=n, replace=False)
+        parts.append(df.loc[idx])
+    return pd.concat(parts).sample(frac=1, random_state=seed).reset_index(drop=True)
+
+
+def resolve_corruption_fn(name: str | None):
+    """Picklable PIL corruption for make_loader(corruption=...), or None for clean."""
+    if name in (None, CLEAN):
+        return None
+    if name not in CORRUPTION_CONFIG:
+        known = ", ".join(CORRUPTION_CONFIG)
+        raise ValueError(f"Unknown --corruption {name!r}. Choose from: {CLEAN}, {known}")
+    return partial(apply_corruption, name=name)
+
+
+def _subset_loader(split: str, mean, std, *, train: bool, augment: bool,
+                   batch_size: int, num_workers: int, seed: int,
+                   limit: int | None, corruption=None, generator: str | None = None):
+    """Build a loader, optionally capping with a stratified sample."""
+    df = load_manifest(split, generator)
+    if limit is not None:
+        df = stratified_sample(df, limit, seed)
+    ds = GenImageDataset(
+        df,
+        build_transform(mean, std, train=train, augment=augment),
+        corruption=corruption,
+    )
     return DataLoader(
         ds,
         batch_size=batch_size,
@@ -194,21 +250,30 @@ def _limited_loader(split: str, mean, std, *, train: bool, augment: bool,
     )
 
 
-def make_loaders(model, cfg, setting: str, seed: int, limit: int | None):
+def make_loaders(model, cfg, setting: str, seed: int, limit: int | None,
+                 corruption: str | None = CLEAN):
     mean, std = norm_stats(model)
     bs = int(cfg["batch_size"])
     nw = int(cfg.get("num_workers", 0))
     augment = setting == "aug"
+    corruption_fn = resolve_corruption_fn(corruption)
     common = dict(mean=mean, std=std, batch_size=bs, num_workers=nw, seed=seed)
 
+    # Corruptions apply only at eval time (val/test), never during training.
     if limit is not None:
-        train_loader = _limited_loader("train", train=True, augment=augment, limit=limit, **common)
-        val_loader = _limited_loader("val", train=False, augment=False, limit=limit, **common)
-        test_loader = _limited_loader("test", train=False, augment=False, limit=limit, **common)
+        train_loader = _subset_loader(
+            "train", train=True, augment=augment, limit=limit, corruption=None, **common
+        )
+        val_loader = _subset_loader(
+            "val", train=False, augment=False, limit=limit, corruption=corruption_fn, **common
+        )
+        test_loader = _subset_loader(
+            "test", train=False, augment=False, limit=limit, corruption=corruption_fn, **common
+        )
     else:
         train_loader = make_loader("train", train=True, augment=augment, **common)
-        val_loader = make_loader("val", train=False, **common)
-        test_loader = make_loader("test", train=False, **common)
+        val_loader = make_loader("val", train=False, corruption=corruption_fn, **common)
+        test_loader = make_loader("test", train=False, corruption=corruption_fn, **common)
     return train_loader, val_loader, test_loader, mean, std
 
 
@@ -234,7 +299,7 @@ def init_wandb(args, cfg, device):
     )
 
 
-def run_eval(model, val_loader, test_loader, device, use_amp, args):
+def run_eval(model, val_loader, test_loader, device, use_amp, args, corruption: str = CLEAN):
     val_df = predict_loader(model, val_loader, device, use_amp)
     test_df = predict_loader(model, test_loader, device, use_amp)
     auroc = (
@@ -242,13 +307,13 @@ def run_eval(model, val_loader, test_loader, device, use_amp, args):
         if val_df["label"].nunique() > 1
         else float("nan")
     )
-    print(f"Val AUROC: {auroc:.4f}")
+    print(f"Val AUROC: {auroc:.4f}  (corruption={corruption})")
     for gen, part in test_df.groupby("generator"):
         if part["label"].nunique() < 2:
             continue
         print(f"  {gen} AUROC: {roc_auc_score(part['label'], part['score']):.4f}")
     combined = pd.concat([val_df, test_df], ignore_index=True)
-    write_predictions(combined, args.model, args.setting, args.seed)
+    write_predictions(combined, args.model, args.setting, args.seed, corruption=corruption)
     return auroc
 
 
@@ -256,7 +321,8 @@ def train(args, cfg):
     set_seed(args.seed)
     device = get_device()
     use_amp = bool(cfg.get("amp", True)) and device.type != "cpu"
-    print(f"Device: {device}  AMP: {use_amp}")
+    corruption = args.corruption if args.corruption is not None else CLEAN
+    print(f"Device: {device}  AMP: {use_amp}  corruption={corruption}")
 
     timm_name = resolve_timm_name(cfg, args.model)
     model = build_model(timm_name, pretrained=not args.no_pretrained).to(device)
@@ -267,7 +333,7 @@ def train(args, cfg):
     criterion = nn.BCEWithLogitsLoss()
 
     train_loader, val_loader, test_loader, _, _ = make_loaders(
-        model, cfg, args.setting, args.seed, args.limit
+        model, cfg, args.setting, args.seed, args.limit, corruption=corruption
     )
 
     ckpt_stem = f"{args.model}_{args.setting}_seed{args.seed}"
@@ -294,8 +360,11 @@ def train(args, cfg):
         if not ckpt_path.exists():
             raise FileNotFoundError(f"No checkpoint at {ckpt_path}")
         load_checkpoint(ckpt_path, model, device=device)
-        run_eval(model, val_loader, test_loader, device, use_amp, args)
+        run_eval(model, val_loader, test_loader, device, use_amp, args, corruption=corruption)
         return
+
+    if corruption != CLEAN:
+        raise ValueError("--corruption is only for evaluation; use --eval-only with a checkpoint")
 
     wb = init_wandb(args, cfg, device)
     epochs = int(cfg["epochs"])
@@ -311,6 +380,15 @@ def train(args, cfg):
             import wandb
             wandb.log({"epoch": epoch, "train/loss": train_loss, "val/auroc": val_auc})
 
+        if val_auc > best_auroc:
+            best_auroc = val_auc
+            epochs_no_improve = 0
+            is_best = True
+        else:
+            epochs_no_improve += 1
+            is_best = False
+
+        # Save last after updating best_auroc so resume restores the true best so far.
         payload = {
             "epoch": epoch,
             "model": model.state_dict(),
@@ -325,22 +403,16 @@ def train(args, cfg):
             "config": cfg,
         }
         save_checkpoint(last_path, payload)
-
-        if val_auc > best_auroc:
-            best_auroc = val_auc
-            epochs_no_improve = 0
-            payload["best_auroc"] = best_auroc
+        if is_best:
             save_checkpoint(best_path, payload)
             print(f"  new best → {best_path}")
-        else:
-            epochs_no_improve += 1
-            if epochs_no_improve >= patience:
-                print(f"Early stopping after {patience} epochs without val AUROC improvement")
-                break
+        elif epochs_no_improve >= patience:
+            print(f"Early stopping after {patience} epochs without val AUROC improvement")
+            break
 
     if best_path.exists():
         load_checkpoint(best_path, model, device=device)
-    run_eval(model, val_loader, test_loader, device, use_amp, args)
+    run_eval(model, val_loader, test_loader, device, use_amp, args, corruption=corruption)
 
     if wb is not None:
         import wandb
@@ -349,6 +421,7 @@ def train(args, cfg):
 
 
 def parse_args():
+    corruption_choices = [CLEAN, *CORRUPTION_CONFIG.keys()]
     p = argparse.ArgumentParser(description="Train ResNet-18 / ViT-Tiny on GenImage")
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     p.add_argument("--model", type=str, default=None,
@@ -356,7 +429,9 @@ def parse_args():
     p.add_argument("--setting", type=str, default=None, choices=["clean", "aug"])
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--limit", type=int, default=None,
-                   help="Optional cap on dataset size (smoke tests)")
+                   help="Stratified real/fake cap for smoke tests")
+    p.add_argument("--corruption", type=str, default=CLEAN, choices=corruption_choices,
+                   help="Eval-time corruption (passed to make_loader); writes a separate preds file")
     p.add_argument("--resume", type=str, default=None, help="Checkpoint path to resume")
     p.add_argument("--resume-auto", action="store_true",
                    help="Resume from checkpoints/<run>_last.pt if it exists")
