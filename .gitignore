@@ -12,6 +12,7 @@ features/
 # Experiment tracking
 wandb/
 runs/
+logs/
 
 # Python
 __pycache__/
