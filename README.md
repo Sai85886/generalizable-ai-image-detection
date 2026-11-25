@@ -86,6 +86,18 @@ Paths in the manifest are relative to `data/`, e.g. `data/` + `processed/train/.
 | `raw_path`, `raw_format`, `raw_width`, `raw_height`, `raw_bytes` | Original file and its metadata, for the shortcut baseline |
 | `source_path` | Path in the original GenImage release |
 
+**Loading the data in PyTorch** (`src/data/dataset.py`): each batch is a dict with `image`, `label`, `image_id`, and `generator`. Take normalization from the timm model, since ResNet-18 and ViT-Tiny were pretrained with different mean/std.
+
+```python
+from src.data.dataset import make_loader, norm_stats, eval_sets
+mean, std = norm_stats(model)
+train_loader = make_loader("train", mean, std, train=True, seed=0)   # augment=True for the blur/JPEG ablation
+for name, (split, generator) in eval_sets().items():                 # val, ADM, BigGAN, Midjourney
+    loader = make_loader(split, mean, std, generator=generator)       # corruption=fn for robustness tests
+```
+
+`python -m src.data.dataset` checks that every image is in place and times the loader.
+
 **Rebuilding from scratch** (about 30 minutes, ~27 GB of disk):
 
 ```bash
