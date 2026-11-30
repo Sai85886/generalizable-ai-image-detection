@@ -23,5 +23,6 @@ venv/
 
 # OS / editors
 .DS_Store
+.Rhistory
 .vscode/
 .idea/
