@@ -6,7 +6,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from corruptions import CORRUPTIONS
+from src.clip.corruption_config import CORRUPTION_CONFIG
 
 
 def plot_clean(summary, path):
@@ -47,7 +47,7 @@ def plot_robustness(summary, path):
     panels = [(title, rows, metric) for title, rows, metric in panels if not rows.empty]
     matrices = [
         rows.pivot(index=["model", "generator"], columns="corruption", values=metric)
-        .reindex(columns=CORRUPTIONS[1:])
+        .reindex(columns=list(CORRUPTION_CONFIG))
         for _, rows, metric in panels
     ]
     # Share a zero-centered scale so gains and drops are comparable across panels.

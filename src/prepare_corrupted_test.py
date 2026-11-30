@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from corruptions import CORRUPTIONS, apply_corruption
+from src.clip.corruption_config import CORRUPTION_CONFIG, apply_corruption
 
 
 def main():
@@ -18,7 +18,6 @@ def main():
 
     with args.manifest.open(newline="") as source:
         test_rows = [row for row in csv.DictReader(source) if row["split"] == "test"]
-    settings = [name for name in CORRUPTIONS if name != "none"]
     args.output.mkdir(parents=True, exist_ok=True)
 
     # Publish the index only after every variant has been written.
@@ -31,7 +30,7 @@ def main():
         for index, row in enumerate(test_rows, start=1):
             with Image.open(args.data_root / row["path"]) as source:
                 image = source.convert("RGB")
-            for setting in settings:
+            for setting in CORRUPTION_CONFIG:
                 relative = Path(setting) / Path(row["path"]).with_suffix(".png")
                 path = args.output / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +44,7 @@ def main():
             if index % 1000 == 0:
                 print(f"Prepared {index:,}/{len(test_rows):,} test images", flush=True)
     pending.replace(args.output / "manifest.csv")
-    print(f"Wrote {len(test_rows) * len(settings):,} variants to {args.output}")
+    print(f"Wrote {len(test_rows) * len(CORRUPTION_CONFIG):,} variants to {args.output}")
 
 
 if __name__ == "__main__":

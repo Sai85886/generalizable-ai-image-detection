@@ -7,9 +7,9 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
-from corruptions import CORRUPTIONS
-from evaluate import read_predictions
-from plot_evaluation import plot_robustness
+from src.clip.corruption_config import CLEAN, CORRUPTION_CONFIG
+from src.evaluate import read_predictions
+from src.plot_evaluation import plot_robustness
 
 
 # Training scripts use different spellings for the augmentation condition.
@@ -40,7 +40,7 @@ def collect_scores(directory, manifest):
             raise ValueError(f"{path.name}: seed differs from prediction rows")
         rows = rows.loc[rows["split"].eq("test")]
         for (generator, setting), group in rows.groupby(["generator", "corruption"]):
-            if setting not in CORRUPTIONS:
+            if setting != CLEAN and setting not in CORRUPTION_CONFIG:
                 raise ValueError(f"{path.name}: unknown corruption {setting}")
             key = (model, training, int(seed), generator, setting)
             # Some model tools repeat clean scores in multiple files.
@@ -57,9 +57,9 @@ def summarize(groups):
     results = []
     for key, corrupted in groups.items():
         model, training, seed, generator, setting = key
-        if setting == "none":
+        if setting == CLEAN:
             continue
-        clean = groups.get((model, training, seed, generator, "none"))
+        clean = groups.get((model, training, seed, generator, CLEAN))
         if clean is None:
             print(f"Waiting for matching clean predictions for {key}")
             continue

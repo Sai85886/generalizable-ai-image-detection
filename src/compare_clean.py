@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from evaluate import evaluate, read_predictions
-from plot_evaluation import plot_clean
+from src.evaluate import evaluate, read_predictions
+from src.plot_evaluation import plot_clean
 
 
 MODELS = {"clip": "CLIP", "vit_tiny": "ViT-Tiny", "resnet18": "ResNet-18"}

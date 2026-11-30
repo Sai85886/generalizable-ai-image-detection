@@ -12,7 +12,6 @@ from typing import Callable
 
 import numpy as np
 from PIL import Image, ImageFilter
-import torch
 
 
 TEMPORARY = True
@@ -57,6 +56,9 @@ def activate_corruption_backend(name: str) -> None:
 
 
 def seed_everything(seed: int) -> None:
+    # Only model seeding needs PyTorch. Image preparation uses Pillow.
+    import torch
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
