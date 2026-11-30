@@ -1,0 +1,13 @@
+model,split,generator,auroc_mean,auroc_std,accuracy_mean,accuracy_std,f1_mean,f1_std,fpr_at_95_tpr_mean,fpr_at_95_tpr_std,seed_count,seeds_available,seeds_expected
+CLIP,test,ADM,0.74686675,,0.62175,,0.4685634000702494,,0.7235,,1,0,3
+CLIP,test,BigGAN,0.6482397499999999,,0.504,,0.15502555366269166,,0.771,,1,0,3
+CLIP,test,Midjourney,0.9214585,,0.82525,,0.8102090686939994,,0.372,,1,0,3
+CLIP,val,stable_diffusion_v_1_4,0.98798,,0.9465,,0.9472126295017267,,0.062,,1,0,3
+ViT-Tiny,test,ADM,0.496618125,,0.4925,,0.045155221072436504,,0.928,,1,0,3
+ViT-Tiny,test,BigGAN,0.526179375,,0.4975,,0.05722326454033771,,0.8825,,1,0,3
+ViT-Tiny,test,Midjourney,0.7350386250000001,,0.5855,,0.3410174880763116,,0.8,,1,0,3
+ViT-Tiny,val,stable_diffusion_v_1_4,0.9950399999999999,,0.968,,0.9683794466403162,,0.027,,1,0,3
+ResNet-18,test,ADM,0.53883225,,0.49875,,0.08656036446469248,,0.9175,,1,0,3
+ResNet-18,test,BigGAN,0.43289425,,0.4825,,0.031805425631431246,,0.938,,1,0,3
+ResNet-18,test,Midjourney,0.694486125,,0.602,,0.3932926829268293,,0.8595,,1,0,3
+ResNet-18,val,stable_diffusion_v_1_4,0.9909685,,0.957,,0.9574678536102869,,0.04,,1,0,3

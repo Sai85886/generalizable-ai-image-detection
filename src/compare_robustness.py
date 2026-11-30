@@ -9,6 +9,7 @@ from sklearn.metrics import roc_auc_score
 
 from corruptions import CORRUPTIONS
 from evaluate import read_predictions
+from plot_evaluation import plot_robustness
 
 
 # Training scripts use different spellings for the augmentation condition.
@@ -87,6 +88,21 @@ def summarize(groups):
     return metrics[OUTPUT_COLUMNS].sort_values(keys + ["training"])
 
 
+def summarize_seeds(metrics):
+    keys = ["model", "training", "generator", "corruption"]
+    columns = ["clean_auroc", "corrupted_auroc", "auroc_drop", "augmentation_delta_auroc"]
+    grouped = metrics.groupby(keys, sort=False)
+    summary = grouped[columns].agg(["mean", "std", "count"])
+    summary.columns = [f"{metric}_{statistic}" for metric, statistic in summary.columns]
+    summary["seed_count"] = grouped["seed"].nunique()
+    summary["seeds_available"] = grouped["seed"].agg(
+        lambda seeds: ",".join(str(seed) for seed in sorted(seeds))
+    )
+    summary["seeds_expected"] = 3
+    # Augmentation comparisons can have fewer seeds than the individual runs.
+    return summary.reset_index()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=Path("splits/manifest.csv"))
@@ -97,7 +113,13 @@ def main():
     if metrics.empty:
         print("Robustness: waiting for matching clean and corrupted test prediction CSVs.")
         return
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     metrics.to_csv(args.output, index=False)
+    summary = summarize_seeds(metrics)
+    summary_path = args.output.with_name("robustness_summary.csv")
+    summary.to_csv(summary_path, index=False)
+    plot_robustness(summary, args.output.with_name("robustness_auroc.png"))
+    print(f"Wrote {len(summary)} robustness seed summaries to {summary_path}")
     print(f"Wrote {len(metrics)} robustness comparisons to {args.output}")
 
 
