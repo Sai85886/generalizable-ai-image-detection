@@ -41,7 +41,7 @@ python -m src.clip.train_clip_probe --features features/clip_vitl14_clean.npz
 python -m src.clip.measure_clip_latency --model checkpoints/clip_linear_probe_seed0.joblib
 ```
 
-The plan's Section 7 defines the shared test conditions: JPEG quality 95, 75, 50, and 30; Gaussian blur sigma 1, 2, and 3; and downsampling by 0.5 and 0.25 followed by upsampling to 224x224. Their identifiers are `jpeg_95`, `jpeg_75`, `jpeg_50`, `jpeg_30`, `blur_1`, `blur_2`, `blur_3`, `resize_0.5`, and `resize_0.25`. The CLIP adapter in `src/clip/corruption_config.py` still uses temporary PIL implementations; coordinate with Gagan and replace its backend with the agreed shared implementation before collecting final cross-model robustness results.
+The plan's Section 7 defines the shared test conditions: JPEG quality 95, 75, 50, and 30; Gaussian blur sigma 1, 2, and 3; and downsampling by 0.5 and 0.25 followed by upsampling to 224x224. Their identifiers are `jpeg_95`, `jpeg_75`, `jpeg_50`, `jpeg_30`, `blur_1`, `blur_2`, `blur_3`, `resize_0.5`, and `resize_0.25`. The merged `make prepare-corruptions` workflow and CLIP feature extractor both call `apply_corruption` in `src/clip/corruption_config.py`, so they use the same transform definitions and backend. That backend is still marked temporary (`temporary_pil`); confirm with the team that these PIL parameters are final before reporting cross-model robustness results.
 
 ```bash
 # Required 100-image stratified smoke test; all temporary outputs stay in results/tmp/.
