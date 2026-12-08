@@ -1,4 +1,4 @@
-"""Plot temporary CLIP metrics by corruption and held-out generator."""
+"""Plot CLIP metrics by corruption and held-out generator."""
 
 import argparse
 from pathlib import Path
@@ -21,8 +21,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     output = args.out or Path(f"results/tmp/clip_robustness_{args.metric}.png")
-    if not output.resolve().is_relative_to(Path("results/tmp").resolve()):
-        raise ValueError("Temporary robustness plots must be saved under results/tmp/.")
+    if not output.resolve().is_relative_to(Path("results").resolve()):
+        raise ValueError("Robustness plots must be saved under results/.")
     if not args.summary.is_file():
         raise FileNotFoundError(f"Summary CSV not found: {args.summary}")
     data = pd.read_csv(args.summary)
@@ -64,11 +64,11 @@ def main() -> None:
         axis.grid(axis="y", alpha=0.25)
     axes[0].set_ylabel(args.metric.upper())
     axes[-1].legend()
-    fig.suptitle(f"CLIP {args.metric.upper()} by test corruption (temporary settings)")
+    fig.suptitle(f"CLIP {args.metric.upper()} by test corruption")
     fig.tight_layout()
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=180)
-    print(f"Saved temporary plot to {output}")
+    print(f"Saved plot to {output}")
 
 
 if __name__ == "__main__":
