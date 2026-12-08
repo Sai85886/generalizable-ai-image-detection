@@ -1,0 +1,150 @@
+% Sania report sections. Paste these sections into the main report source.
+% Bibliography entries are provided in sania_references.bib.
+
+\section{Related Work}
+
+Research on AI-generated image detection has moved from identifying artifacts
+of a particular generator toward evaluating whether detectors transfer across
+generator families and image conditions. Wang et al.\ showed that a
+conventional image classifier trained on ProGAN images could detect images
+from several unseen CNN-based generators, especially when preprocessing and
+augmentation were chosen carefully~\cite{wang2020cnn}. This result established
+cross-generator generalization as a useful test, but also reflects a generation
+landscape dominated by convolutional GANs. Diffusion-era studies find that
+generalization is more difficult: Wang et al.\ introduced DIffusion
+Reconstruction Error (DIRE), using the discrepancy between an input and its
+reconstruction by a diffusion model as a detector representation, and
+evaluated detection on unseen diffusion models and image
+perturbations~\cite{wang2023dire}. These approaches motivate testing beyond
+the generator used for training rather than relying on in-domain accuracy
+alone.
+
+Large pretrained visual representations offer another route to transfer.
+CLIP learns aligned image and text representations from large-scale
+natural-language supervision and transfers to visual tasks without
+task-specific training~\cite{radford2021clip}. Ojha et al.\ directly
+investigated pretrained vision--language features for fake-image detection,
+finding that simple nearest-neighbor and linear-probe approaches can
+generalize to generators not observed during detector
+training~\cite{ojha2023universal}. Our CLIP baseline follows this
+representation-based direction: it freezes the CLIP image encoder, extracts
+and caches image embeddings, then fits a logistic-regression probe using only
+the training split. Unlike a zero-shot or nearest-neighbor detector, this
+probe learns a supervised real/fake boundary from Stable Diffusion v1.4 and
+is evaluated on the frozen ADM, BigGAN, and Midjourney test sets. The
+comparison with fully fine-tuned ResNet-18 and ViT-Tiny therefore asks
+whether keeping a broadly pretrained representation fixed helps transfer
+under our controlled data split.
+
+The GenImage benchmark makes this comparison practical at scale. It contains
+real and generated images from multiple generator families and explicitly
+defines cross-generator and degraded-image classification
+tasks~\cite{zhu2023genimage}. We use a fixed subset of its real and fake
+images, train on Stable Diffusion v1.4, and reserve ADM, BigGAN, and
+Midjourney for cross-generator testing. We also evaluate JPEG compression,
+Gaussian blur, and downsampling because preprocessing and degradation can
+change the cues used by a detector. In interpreting those results, the
+benchmark construction matters: re-encoding all examples as JPEG removes the
+original file-format shortcut, but it does not guarantee identical image
+histories. For example, real images may retain traces of prior JPEG
+compression, while some generated images are upscaled from lower resolution.
+Such residual differences are potential dataset cues, not evidence that a
+detector has learned a generator-independent signature.
+
+\section{CLIP Results}
+
+\subsection{Method}
+
+We use OpenAI-pretrained OpenCLIP
+\texttt{ViT-L-14-quickgelu}~\cite{radford2021clip} as a frozen image encoder
+and L2-normalize its image features. A logistic-regression probe is fit on
+the frozen Stable Diffusion v1.4 training split; its decision threshold is
+selected on the Stable Diffusion v1.4 validation split by maximizing
+validation accuracy. The frozen manifest contains 10{,}000 real and 10{,}000
+generated training images, 1{,}000 per class for validation, and 2{,}000 per
+class for each held-out test generator. The clean probe is fit once on the
+fixed cached features. Logistic regression is deterministic for this setup,
+so rerunning it with different seeds would not provide independent
+clean-baseline variation.
+
+\subsection{Clean cross-generator results}
+
+Table~\ref{tab:clip-clean} reports the measured seed-0 clean results. These
+are single-run results, not means over seeds.
+
+\begin{table}[t]
+  \centering
+  \caption{CLIP clean performance at the validation-selected threshold.}
+  \label{tab:clip-clean}
+  \begin{tabular}{lrr}
+    \toprule
+    Evaluation generator & AUROC & Accuracy \\
+    \midrule
+    Stable Diffusion v1.4 (validation) & 0.9880 & 0.9460 \\
+    ADM                                & 0.7469 & 0.6218 \\
+    BigGAN                             & 0.6482 & 0.5040 \\
+    Midjourney                         & 0.9215 & 0.8253 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Robustness and augmentation}
+
+We evaluated the confirmed PIL corruption settings on all 12{,}000 held-out
+test images: JPEG quality 95/75/50/30, Gaussian blur
+$\sigma\in\{1,2,3\}$, and downsampling by 0.5/0.25 followed by bicubic
+upsampling to $224\times224$. The clean-trained probe is seed 0. Augmented
+probe values are mean $\pm$ sample standard deviation over seeds 0--2. The
+augmented training condition uses a seeded random JPEG/blur view with
+clean probability 0.5, combined with clean training features.
+
+\begin{table*}[t]
+  \centering
+  \caption{Held-out test AUROC for the clean-trained probe (seed 0) and
+  augmented probe (mean $\pm$ sample standard deviation over seeds 0--2).}
+  \label{tab:clip-robustness}
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    Test condition & ADM (clean / augmented) &
+    BigGAN (clean / augmented) & Midjourney (clean / augmented) \\
+    \midrule
+    Clean       & 0.7469 / 0.7594 $\pm$ 0.0043 & 0.6482 / 0.7426 $\pm$ 0.0044 & 0.9215 / 0.9264 $\pm$ 0.0008 \\
+    JPEG 95     & 0.7406 / 0.7526 $\pm$ 0.0044 & 0.6431 / 0.7376 $\pm$ 0.0044 & 0.9205 / 0.9257 $\pm$ 0.0008 \\
+    JPEG 75     & 0.6351 / 0.5945 $\pm$ 0.0044 & 0.5890 / 0.6164 $\pm$ 0.0017 & 0.8991 / 0.9048 $\pm$ 0.0011 \\
+    JPEG 50     & 0.5402 / 0.5150 $\pm$ 0.0025 & 0.6285 / 0.6179 $\pm$ 0.0018 & 0.8683 / 0.8856 $\pm$ 0.0011 \\
+    JPEG 30     & 0.5648 / 0.5303 $\pm$ 0.0018 & 0.6523 / 0.6569 $\pm$ 0.0006 & 0.8402 / 0.8603 $\pm$ 0.0015 \\
+    Blur $\sigma=1$ & 0.5702 / 0.5905 $\pm$ 0.0047 & 0.5593 / 0.6309 $\pm$ 0.0043 & 0.8805 / 0.8932 $\pm$ 0.0009 \\
+    Blur $\sigma=2$ & 0.6122 / 0.6017 $\pm$ 0.0004 & 0.6078 / 0.6300 $\pm$ 0.0013 & 0.8217 / 0.8379 $\pm$ 0.0013 \\
+    Blur $\sigma=3$ & 0.5674 / 0.5503 $\pm$ 0.0023 & 0.5679 / 0.5749 $\pm$ 0.0010 & 0.7609 / 0.7822 $\pm$ 0.0029 \\
+    Resize 0.5$\times$ & 0.6323 / 0.6128 $\pm$ 0.0040 & 0.5574 / 0.5836 $\pm$ 0.0052 & 0.8931 / 0.8981 $\pm$ 0.0009 \\
+    Resize 0.25$\times$ & 0.6097 / 0.5967 $\pm$ 0.0033 & 0.5559 / 0.5674 $\pm$ 0.0012 & 0.8326 / 0.8429 $\pm$ 0.0014 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+The largest observed AUROC drops for the clean-trained probe were on ADM
+under JPEG 50 (0.2067), BigGAN under resize 0.25$\times$ (0.0923), and
+Midjourney under resize 0.25$\times$ (0.0888), each relative to its clean
+result. Augmentation did not improve every setting: for example, on ADM
+under JPEG 50, the augmented mean was 0.5150, below the clean-trained
+probe's 0.5402. On clean test images, augmented training raised mean AUROC
+relative to the seed-0 clean probe by 0.0126 on ADM, 0.0944 on BigGAN, and
+0.0049 on Midjourney. These differences are descriptive, not a matched
+multi-seed significance test, because the clean baseline is deterministic
+and represented by seed 0 only.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.95\textwidth]{clip_robustness_auroc.png}
+  \caption{CLIP AUROC by held-out generator and test corruption. The
+  clean-trained baseline is seed 0; the augmented probe shows mean and
+  sample standard deviation over seeds 0--2.}
+  \label{fig:clip-robustness-auroc}
+\end{figure*}
+
+\subsection{Inference latency}
+
+On MPS, single-image CLIP-plus-probe latency over 100 measured runs after
+10 warmups was 182.50\,ms median, 178.22\,ms mean, and 236.33\,ms at the
+95th percentile. Model loading and disk I/O were excluded.
