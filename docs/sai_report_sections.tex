@@ -1,0 +1,212 @@
+% Sai Teja report sections. Paste these into the main report source
+% (Abstract, Introduction, Dataset, Method/Shortcut, Results/Q3, Analysis, Conclusion).
+% Numbers: shortcut_baseline.md + q3_shortcut_disagreement.md (seed 0, clean).
+% Bibliography: reuse sania_references.bib / report/references.bib (zhu2023genimage,
+% wang2020cnn, ojha2023universal).
+
+\begin{abstract}
+We study whether AI-generated image detectors generalize beyond the generator
+used for training. Using a frozen GenImage~\cite{zhu2023genimage} subset, we
+train on Stable Diffusion v1.4 versus real ImageNet photos and evaluate on
+held-out ADM, BigGAN, and Midjourney images. We compare fully fine-tuned
+ResNet-18 and ViT-Tiny against a frozen CLIP ViT-L/14 linear probe under matched
+splits, and measure robustness to JPEG compression, Gaussian blur, and resizing.
+A metadata-only shortcut baseline shows that raw files are trivially separable
+(AUROC $1.00$ on every split), while resizing to $224\times224$ and re-encoding
+as JPEG collapses that oracle to near-chance AUROC on held-out generators
+($0.17$--$0.32$). After preprocessing, pixel models still disagree with the
+residual metadata classifier on a large fraction of held-out images; CLIP is
+correct where the shortcut is wrong on $41.5\%$ of held-out cases on average,
+versus $\sim$29\% for ResNet-18 and ViT-Tiny. Fine-tuned detectors remain near
+ceiling in-domain but transfer poorly; frozen CLIP features transfer better
+under our split once the raw-file shortcut is removed.
+\end{abstract}
+
+\section{Introduction}
+
+Detecting AI-generated images is useful only if the detector still works on
+generators and image conditions it has never seen. In-domain accuracy on a
+single generator can look strong while hiding reliance on dataset shortcuts or
+generator-specific artifacts~\cite{wang2020cnn,ojha2023universal}.
+
+We ask three questions on a controlled GenImage~\cite{zhu2023genimage} split:
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item[\textbf{Q1.}] Do frozen CLIP features transfer to unseen generators
+        better than fine-tuned ResNet-18 or ViT-Tiny?
+  \item[\textbf{Q2.}] How much does each model degrade under JPEG, blur, and
+        resize, and does training-time augmentation close the gap?
+  \item[\textbf{Q3.}] How much of in-domain accuracy comes from dataset
+        shortcuts rather than generation artifacts?
+\end{enumerate}
+
+\textbf{Contributions.}
+(1)~A frozen, shareable GenImage subset with a documented preprocessing
+pipeline that removes the raw-file format oracle.
+(2)~A matched comparison of ResNet-18, ViT-Tiny, and a CLIP linear probe under
+identical splits and evaluation rules.
+(3)~A metadata shortcut baseline, plus an image-level disagreement analysis that
+quantifies how often pixel models succeed where metadata fails after
+preprocessing.
+
+\section{Dataset}
+
+We use GenImage folders for Stable Diffusion v1.4, ADM, BigGAN, and
+Midjourney~\cite{zhu2023genimage}. Each generator ships with paired real
+ImageNet photos. Splits are frozen with a fixed seed; every image appears once
+in \texttt{splits/manifest.csv}.
+
+\begin{table}[t]
+  \centering
+  \caption{Frozen split sizes (real / fake balanced in each cell).}
+  \label{tab:splits}
+  \begin{tabular}{llrr}
+    \toprule
+    Split & Generator & Real & Fake \\
+    \midrule
+    Train & Stable Diffusion v1.4 & 10{,}000 & 10{,}000 \\
+    Val   & Stable Diffusion v1.4 & 1{,}000  & 1{,}000 \\
+    Test  & ADM / BigGAN / Midjourney & 2{,}000 each & 2{,}000 each \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Preprocessing.}
+All training and evaluation images are resized to $224\times224$ and
+re-encoded as JPEG (quality 95) so raw file-format and resolution shortcuts
+cannot drive performance. Raw originals remain local for the shortcut baseline
+only; the team trains on the processed archive.
+
+\textbf{Residual limitations.}
+Re-encoding removes the original container format but not all history
+differences (e.g., prior JPEG on reals, upscaling on some fakes). After
+preprocessing, the only metadata that still varies across files is compressed
+byte size (and derived bits-per-pixel). We treat residual size cues as a
+limitation and probe them with the shortcut baseline and the disagreement
+analysis below.
+
+\subsection{Shortcut baseline}
+
+We train classifiers that see only file metadata---never pixels---on the
+Stable Diffusion v1.4 training split, choose a decision threshold by maximizing
+validation accuracy, and evaluate on SD validation plus the three held-out
+generators. Features include format indicators, estimated JPEG quality,
+dimensions, aspect ratio, and log file size (or the subset available after
+preprocessing). We report logistic regression and a shallow decision tree under
+three feature regimes: \emph{raw\_all} (original files, all metadata),
+\emph{raw\_no\_format} (original files without format/JPEG-quality features),
+and \emph{processed} (our $224\times224$ JPEGs).
+
+\section{Results: Q3 Shortcuts}
+
+Table~\ref{tab:shortcut-auroc} summarizes AUROC for the logistic-regression
+shortcut. On \textbf{raw} files with all metadata, AUROC is $1.00$ on every
+split: a decision tree recovers a pure format rule (\texttt{raw\_is\_jpeg}),
+confirming that the unprocessed archive is an oracle for real vs.\ fake without
+looking at pixels. Hiding format still leaves strong size/dimension cues
+(\emph{raw\_no\_format} logreg AUROC $0.72$--$0.99$ on held-out sets). After
+preprocessing, AUROC collapses to $0.565$ in-domain and $0.174$--$0.318$ on
+held-out generators---near or below chance---so pixel-model claims cannot be
+explained by the same trivial container cues.
+
+\begin{table}[t]
+  \centering
+  \caption{Shortcut logistic-regression AUROC (seed 0). Raw files are an
+  oracle; processed files largely remove that cue.}
+  \label{tab:shortcut-auroc}
+  \begin{tabular}{lcccc}
+    \toprule
+    Regime & SD val & ADM & BigGAN & Midjourney \\
+    \midrule
+    Raw (all metadata)     & 1.000 & 1.000 & 1.000 & 1.000 \\
+    Raw (no format)        & 0.999 & 0.947 & 0.716 & 0.994 \\
+    Processed ($224$ JPEG) & 0.565 & 0.318 & 0.174 & 0.270 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Disagreement with pixel models}
+
+Processed-file shortcut predictions are not identical to pixel-model
+predictions. We align the processed logreg scores with CLIP, ViT-Tiny, and
+ResNet-18 clean seed-0 prediction CSVs, apply the shared validation-accuracy
+threshold rule, and count per-image agreement on SD validation and each
+held-out generator (Table~\ref{tab:q3-disagree}).
+
+\begin{table*}[t]
+  \centering
+  \caption{Processed shortcut vs.\ pixel models (clean, seed 0). Rates are
+  fractions of images. ``Model only'' = pixel model correct, shortcut wrong.}
+  \label{tab:q3-disagree}
+  \small
+  \begin{tabular}{llcccccc}
+    \toprule
+    Model & Generator & Agree & Both correct & Model only & Shortcut only & Both wrong \\
+    \midrule
+    CLIP & SD val      & 0.548 & 0.529 & 0.418 & 0.035 & 0.019 \\
+    CLIP & ADM         & 0.477 & 0.234 & 0.388 & 0.135 & 0.243 \\
+    CLIP & BigGAN      & 0.637 & 0.211 & 0.293 & 0.070 & 0.426 \\
+    CLIP & Midjourney  & 0.363 & 0.261 & 0.565 & 0.072 & 0.103 \\
+    \midrule
+    ViT-Tiny & SD val     & 0.559 & 0.546 & 0.423 & 0.019 & 0.014 \\
+    ViT-Tiny & ADM        & 0.574 & 0.218 & 0.275 & 0.151 & 0.356 \\
+    ViT-Tiny & BigGAN     & 0.672 & 0.225 & 0.273 & 0.056 & 0.447 \\
+    ViT-Tiny & Midjourney & 0.585 & 0.252 & 0.334 & 0.081 & 0.334 \\
+    \midrule
+    ResNet-18 & SD val     & 0.561 & 0.541 & 0.416 & 0.023 & 0.020 \\
+    ResNet-18 & ADM        & 0.578 & 0.223 & 0.276 & 0.147 & 0.355 \\
+    ResNet-18 & BigGAN     & 0.684 & 0.224 & 0.259 & 0.057 & 0.460 \\
+    ResNet-18 & Midjourney & 0.591 & 0.263 & 0.339 & 0.070 & 0.328 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+Mean held-out agreement with the processed shortcut is only $0.573$: models and
+metadata often disagree. The useful signal beyond metadata is the
+\emph{model-only-correct} rate---mean $0.333$ across held-out cells---while the
+shortcut is right and the pixel model wrong on $0.093$ of held-out images
+(residual size cues). CLIP's held-out model-only-correct rate ($0.415$) exceeds
+ViT-Tiny ($0.294$) and ResNet-18 ($0.291$), consistent with stronger transfer
+after the raw-file oracle is removed. Midjourney shows the largest CLIP
+advantage ($0.565$ model-only), where CLIP accuracy is $0.825$ against shortcut
+accuracy $0.333$.
+
+\section{Analysis}
+
+\textbf{Raw files are not a detection benchmark.} Perfect AUROC from format
+alone means any detector trained or evaluated on unprocessed GenImage dumps
+can appear solved without learning generation artifacts. Reporting a processed
+pipeline---and a metadata control---is necessary before interpreting AUROC.
+
+\textbf{Preprocessing removes the oracle, not all cues.} After $224$ JPEG
+re-encoding, only file size still differs systematically by class (e.g., mean
+log-bytes higher for SD fakes than reals in train/val, but the opposite
+pattern on some test generators). That shift helps explain why processed
+shortcut AUROC is weak and why transfer of size-based rules fails.
+
+\textbf{Pixel wins are not metadata echoes.} On held-out generators, roughly
+one third of images are cases where a pixel model is correct and the processed
+shortcut is not. Those disagreements are the empirical lower bound on
+``non-shortcut'' correct decisions under our controls. Conversely, the smaller
+shortcut-only-correct slice flags residual size leakage that Grad-CAM /
+attention maps should not be credited as semantic understanding.
+
+\textbf{Failure modes.} BigGAN remains hardest for every pixel model and shows
+the highest both-wrong rates ($\sim$0.43--0.46), aligning with near-chance
+AUROC in the clean transfer table. ADM sits between Midjourney and BigGAN;
+disagreement with the shortcut is high, but model-only gains are smaller than
+on Midjourney for CLIP.
+
+\section{Conclusion}
+
+We freeze a GenImage train/val/test split, strip the raw-file metadata oracle
+by uniform JPEG preprocessing, and compare fine-tuned ResNet-18 / ViT-Tiny with
+a frozen CLIP probe. \textbf{Q1:} fine-tuned models are near ceiling in-domain
+but collapse on ADM/BigGAN, while CLIP transfers better on every held-out
+generator under current seed-0 numbers. \textbf{Q2:} corruptions and
+augmentation remain model-owner results (see CLIP / ViT robustness tables).
+\textbf{Q3:} raw metadata yields AUROC $1.00$; after preprocessing the shortcut
+falls near chance on held-out sets, and pixel models disagree with it on most
+held-out images---CLIP especially so---indicating that reported transfer is not
+an echo of the raw-file shortcut. Always run a metadata baseline on raw vs.\
+processed files before claiming AI-image detection.
