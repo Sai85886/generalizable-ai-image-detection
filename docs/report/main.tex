@@ -1,0 +1,289 @@
+% CS 682 Fall 2026 — Research Report
+% Upload this folder to Overleaf (New Project → Upload Project), or paste into a blank Overleaf project.
+% If the course requires a specific template, keep the section structure below and swap the preamble.
+%
+% Section owners (edit only your section unless coordinating with Sai):
+%   Abstract / Intro / Conclusion / Dataset / Shortcut / Q3  — Sai Teja
+%   Related Work / CLIP results                              — Sania
+%   Method (training) / ResNet results / Grad-CAM            — Rayirth
+%   ViT results / attention maps / Limitations               — Sudheer
+%   Experimental setup / Q1–Q2 tables & figures              — Gagan
+%
+% Deadlines: poster Dec 2 · presentation Dec 8 · report Dec 15
+% Results freeze: Dec 6 · section drafts due: Dec 9
+
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xspace}
+
+\hypersetup{colorlinks=true, linkcolor=blue!50!black, citecolor=blue!50!black, urlcolor=blue!50!black}
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}\xspace}
+\newcommand{\owner}[1]{\textcolor{gray}{\footnotesize\textit{(owner: #1)}}\par}
+
+\title{
+  Generalizable AI-Generated Image Detection\\
+  \large Comparing Fine-Tuned CNNs/ViTs and Frozen CLIP Features on GenImage
+}
+\author{
+  Rayirth Pakala \quad
+  Sai Teja Boga \quad
+  Sudheer Bulusu \quad
+  Sania \quad
+  Gagan Veerabhadraiah\\
+  \normalsize CS 682 · Fall 2026
+}
+\date{December 15, 2026}
+
+\begin{document}
+\maketitle
+
+%==============================================================================
+\begin{abstract}
+\owner{Sai Teja}
+We study whether AI-generated image detectors generalize beyond the generator used for training.
+Using a frozen GenImage subset, we train detectors on Stable Diffusion v1.4 versus real ImageNet photos and evaluate on held-out ADM, BigGAN, and Midjourney images.
+We compare fully fine-tuned ResNet-18 and ViT-Tiny against a frozen CLIP ViT-L/14 linear probe, under matched data splits and training budgets, and measure robustness to JPEG compression, Gaussian blur, and resizing.
+A metadata-only shortcut baseline shows that raw files are trivially separable (AUROC $1.00$), while resizing to $224\times224$ JPEG collapses that oracle to near-chance AUROC on held-out generators ($0.17$--$0.32$).
+After preprocessing, CLIP is correct where the residual shortcut is wrong on $41.5\%$ of held-out images on average (vs.\ $\sim$29\% for ResNet/ViT); fine-tuned models remain near ceiling in-domain but transfer poorly relative to frozen CLIP.
+\end{abstract}
+
+%==============================================================================
+\section{Introduction}
+\owner{Sai Teja}
+
+Detecting AI-generated images is useful only if the detector still works on generators and image conditions it has never seen.
+In-domain accuracy on a single generator can look strong while hiding reliance on dataset shortcuts or generator-specific artifacts~\cite{wang2020cnn,ojha2023universal}.
+
+We ask three questions on a controlled GenImage~\cite{zhu2023genimage} split:
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item[\textbf{Q1.}] Do frozen CLIP features transfer to unseen generators better than fine-tuned ResNet-18 or ViT-Tiny?
+  \item[\textbf{Q2.}] How much does each model degrade under JPEG, blur, and resize, and does training-time augmentation close the gap?
+  \item[\textbf{Q3.}] How much of in-domain accuracy comes from dataset shortcuts rather than generation artifacts?
+\end{enumerate}
+
+\textbf{Contributions.}
+(1)~A frozen, shareable GenImage subset with a documented preprocessing pipeline.
+(2)~A matched comparison of ResNet-18, ViT-Tiny, and CLIP linear probe under identical splits.
+(3)~A shortcut baseline that quantifies residual metadata cues before/after preprocessing.
+(4)~Robustness evaluation and qualitative Grad-CAM / attention analysis.
+
+\todo{Tighten once final numbers are in.}
+
+%==============================================================================
+\section{Related Work}
+\owner{Sania}
+
+\todo{Paste/adapt from docs/related\_work.md. Keep citations in references.bib.}
+
+Cross-generator detection began with CNN-generator studies showing that classifiers trained on ProGAN can transfer to other CNN synthesizers when preprocessing and augmentation are chosen carefully~\cite{wang2020cnn}.
+Diffusion-era detectors such as DIRE target reconstruction-error cues and show that transfer is harder across diffusion families~\cite{wang2023dire}.
+Pretrained vision--language representations, especially CLIP~\cite{radford2021clip}, support universal fake-image detectors via nearest-neighbor or linear probes without fine-tuning the backbone~\cite{ojha2023universal}.
+GenImage provides a large multi-generator benchmark with cross-generator and degraded-image protocols~\cite{zhu2023genimage}.
+Our setup follows that protocol with a frozen SD-v1.4 train split and held-out ADM / BigGAN / Midjourney tests, plus a metadata shortcut check for residual dataset cues.
+
+%==============================================================================
+\section{Dataset}
+\owner{Sai Teja}
+
+We use GenImage folders for Stable Diffusion v1.4, ADM, BigGAN, and Midjourney~\cite{zhu2023genimage}.
+Each generator ships with paired real ImageNet photos.
+Splits are frozen with a fixed seed; every image appears once in \texttt{splits/manifest.csv}.
+
+\begin{table}[t]
+  \centering
+  \caption{Frozen split sizes (real / fake balanced in each cell).}
+  \label{tab:splits}
+  \begin{tabular}{llrr}
+    \toprule
+    Split & Generator & Real & Fake \\
+    \midrule
+    Train & Stable Diffusion v1.4 & 10{,}000 & 10{,}000 \\
+    Val   & Stable Diffusion v1.4 & 1{,}000  & 1{,}000 \\
+    Test  & ADM / BigGAN / Midjourney & 2{,}000 each & 2{,}000 each \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Preprocessing.}
+All training and evaluation images are resized to $224\times224$ and re-encoded as JPEG so raw file-format shortcuts cannot drive performance.
+Raw originals remain local for the shortcut baseline only; the team trains on the processed zip ($\sim$800\,MB).
+
+\textbf{Residual limitations.}
+Re-encoding removes the original container format but not all history differences (e.g., prior JPEG on reals, upscaling on some fakes).
+We treat these as limitations and probe them with the shortcut baseline and qualitative maps.
+
+%==============================================================================
+\section{Method}
+\owner{Rayirth (training setup); Sai Teja (shortcut); Sania (CLIP details)}
+
+\subsection{Models}
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{ResNet-18:} ImageNet-pretrained, fully fine-tuned binary classifier.
+  \item \textbf{ViT-Tiny:} ImageNet-pretrained, fully fine-tuned binary classifier.
+  \item \textbf{CLIP linear probe:} frozen CLIP ViT-L/14 image encoder; logistic regression on cached features.
+  \item \textbf{Shortcut baseline:} logistic regression / decision tree on metadata only (file size, dimensions, JPEG quality estimates)---never pixels.
+\end{itemize}
+
+\subsection{Training protocol}
+\owner{Rayirth}
+ResNet-18 and ViT-Tiny share one config (\texttt{configs/train.yaml}): same epochs, batch size, image size $224$, optimizer, and SD-v1.4 train split.
+Seeds $\{0,1,2\}$.
+Validation is used for model selection; test generators are held out until final evaluation.
+CLIP features are extracted once and reused; the clean probe is fit on train features only.
+
+\subsection{Corruptions and augmentation}
+\owner{Gagan / Sania}
+Test corruptions (plan §7): JPEG qualities $\{95,75,50,30\}$, Gaussian blur $\sigma\in\{1,2,3\}$, resize scales $\{0.5,0.25\}$ then upsample to $224$.
+Augmented training applies random JPEG/blur views (not resize) with a clean-probability schedule.
+Shared definitions live in \texttt{src/clip/corruption\_config.py}.
+
+\subsection{Evaluation}
+\owner{Gagan}
+Each model writes prediction CSVs:
+\texttt{image\_id, generator, corruption, seed, score, label}.
+We report AUROC (primary), plus accuracy / F1 at a threshold chosen on clean validation, and FPR at 95\% TPR.
+Multi-seed tables use mean $\pm$ std.
+
+%==============================================================================
+\section{Experiments}
+\owner{Gagan}
+
+\subsection{Setup}
+Train on SD v1.4 only; evaluate on SD validation (in-domain) and ADM / BigGAN / Midjourney (transfer).
+Hardware: Apple Silicon (MPS). Latency measured on one Mac for all models.
+
+\subsection{Research questions}
+Q1 compares clean transfer AUROC across models.
+Q2 reports clean$\rightarrow$corrupted AUROC drop and the gain from augmentation.
+Q3 compares the metadata shortcut on raw vs processed files against pixel models.
+
+%==============================================================================
+\section{Results}
+\owner{Gagan (tables/plots); model owners fill narrative}
+
+%--- placeholder numbers from current seed-0 / multi-seed summaries; replace after Dec 6 freeze ---
+\begin{table}[t]
+  \centering
+  \caption{Clean AUROC. ViT uses mean over seeds 0--2; CLIP and ResNet currently seed 0 only. Update after freeze.}
+  \label{tab:clean}
+  \begin{tabular}{lcccc}
+    \toprule
+    Model & SD val & Midjourney & ADM & BigGAN \\
+    \midrule
+    CLIP (seed 0)     & 0.988 & 0.921 & 0.747 & 0.648 \\
+    ViT-Tiny (3 seeds)& 0.995 & 0.712 & 0.462 & 0.508 \\
+    ResNet-18 (seed 0)& 0.991 & 0.694 & 0.539 & 0.433 \\
+    Shortcut (processed logreg) & 0.565 & 0.270 & 0.318 & 0.174 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  % \includegraphics[width=0.95\linewidth]{figs/clean_auroc.png}
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{1.2cm}Upload \texttt{results/clean\_auroc.png} to \texttt{figs/}\vspace{1.2cm}}}
+  \caption{Clean AUROC on held-out generators (from Gagan's evaluation).}
+  \label{fig:clean}
+\end{figure}
+
+\subsection{Q1: Cross-generator transfer}
+\owner{Gagan + model owners}
+Fine-tuned models are near-ceiling in-domain but collapse toward chance on ADM/BigGAN; Midjourney is partially detectable.
+Frozen CLIP transfers better on every held-out generator in the current table.
+\todo{Add std once CLIP/ResNet multi-seed land.}
+
+\subsection{Q2: Robustness}
+\owner{Gagan}
+\begin{figure}[t]
+  \centering
+  % \includegraphics[width=0.95\linewidth]{figs/robustness_auroc.png}
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{1.2cm}Upload \texttt{results/robustness\_auroc.png} to \texttt{figs/}\vspace{1.2cm}}}
+  \caption{AUROC drop under corruptions; augmentation delta where available.}
+  \label{fig:robust}
+\end{figure}
+
+ViT-Tiny: augmentation improves in-domain robustness (e.g., strong blur / aggressive resize) but does not fix cross-generator transfer.
+\todo{CLIP / ResNet robustness paragraphs when preds exist.}
+
+\subsection{Q3: Shortcuts}
+\owner{Sai Teja}
+On \textbf{raw} files the metadata classifier reaches AUROC $1.00$ on every split (a decision tree recovers a pure JPEG-format rule).
+After preprocessing, processed-file logreg AUROC falls to $0.565$ in-domain and $0.174$--$0.318$ on held-out generators (Table~\ref{tab:clean}), so pixel models cannot be explained by the same container cues.
+
+Aligning processed-shortcut predictions with CLIP / ViT-Tiny / ResNet-18 (clean seed 0, shared val-accuracy threshold) shows mean held-out \emph{agreement} of only $0.573$.
+The mean held-out fraction where the pixel model is right and the shortcut wrong is $0.333$ (CLIP $0.415$, ViT $0.294$, ResNet $0.291$); the reverse (shortcut only) is $0.093$.
+Midjourney is the clearest CLIP win: model-only-correct rate $0.565$ at CLIP accuracy $0.825$ vs.\ shortcut accuracy $0.333$.
+Full rates: \texttt{results/q3\_shortcut\_disagreement.md}; pasteable prose in \texttt{docs/sai\_report\_sections.tex}.
+
+\subsection{ResNet-18}
+\owner{Rayirth}
+\todo{Narrative + Grad-CAM figure (correct vs incorrect; sharp-real false positives if any).}
+
+\subsection{ViT-Tiny}
+\owner{Sudheer}
+In-domain AUROC $0.995\pm0.000$; Midjourney $0.71\pm0.02$; ADM/BigGAN near chance across seeds.
+Attention rollout is more informative than last-layer CLS maps (corner artifact).
+\begin{figure}[t]
+  \centering
+  % \includegraphics[width=0.95\linewidth]{figs/grid_rollout.png}
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{1.2cm}Upload \texttt{results/attention/.../grid\_rollout.png}\vspace{1.2cm}}}
+  \caption{ViT-Tiny attention rollout grid (seed 0, held-out generators).}
+  \label{fig:attn}
+\end{figure}
+
+\subsection{CLIP}
+\owner{Sania}
+\todo{Feature caching, probe details, latency table, robustness once available. See results/clip\_results.md.}
+
+%==============================================================================
+\section{Analysis}
+\owner{Sai Teja (Q3); all (failure cases)}
+
+Raw GenImage dumps are not a detection benchmark: perfect metadata AUROC means a detector can look solved without learning generation artifacts.
+Uniform $224$ JPEG re-encoding removes that oracle; only compressed byte size still varies, and class-conditional size trends can reverse between SD train and some test generators---explaining weak processed-shortcut transfer.
+Held-out \emph{model-only-correct} cases ($\sim$1/3 of images) are the empirical lower bound on non-shortcut correct decisions under our controls; the smaller shortcut-only slice flags residual size leakage that qualitative maps should not be credited as semantic understanding.
+BigGAN shows the highest both-wrong rates ($\sim$0.43--0.46), matching near-chance clean AUROC; Grad-CAM / attention failure grids remain with model owners.
+
+%==============================================================================
+\section{Limitations}
+\owner{Sudheer}
+
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item Single training generator (SD v1.4); conclusions may not extend to other train generators.
+  \item Temporary shared corruption backend is PIL-based; results assume that definition.
+  \item Incomplete multi-seed / robustness coverage for some models at draft time.
+  \item Attention/Grad-CAM are qualitative and class-agnostic for ViT rollout.
+  \item Residual dataset history cues may remain after JPEG re-encoding.
+\end{itemize}
+
+%==============================================================================
+\section{Conclusion}
+\owner{Sai Teja}
+
+Fine-tuned ResNet-18 and ViT-Tiny look near-solved on SD validation but transfer poorly to ADM/BigGAN; frozen CLIP features transfer better on every held-out generator under current numbers (Q1).
+Corruptions and augmentation follow the model-owner robustness tables (Q2).
+For Q3: raw metadata yields AUROC $1.00$; after preprocessing the shortcut is near chance on held-out sets, and pixel models---especially CLIP---succeed on many images where metadata fails, so reported transfer is not an echo of the raw-file shortcut.
+Always run a metadata baseline on raw vs.\ processed files before claiming AI-image detection.
+
+%==============================================================================
+\section*{Acknowledgments}
+We thank the CS 682 staff. Code and frozen splits:
+\url{https://github.com/Sai85886/generalizable-ai-image-detection}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
