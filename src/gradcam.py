@@ -1,8 +1,10 @@
 """Grad-CAM visualizations for ResNet-18.
 
-Loads a trained checkpoint and saves heatmaps for correct and incorrect
-predictions on validation / held-out generators. Uses Sudheer's shared loader
-for scoring, with normalization from the model's timm pretrained_cfg.
+Loads a trained checkpoint, selects the validation-accuracy threshold on the
+Stable Diffusion v1.4 val split (matching paper metrics), and saves Grad-CAM
+heatmaps for the four outcome cells (real kept, real flagged, fake caught,
+fake missed) per generator. Uses Sudheer's shared loader with normalization
+from the model's timm pretrained_cfg.
 
 Usage:
     python -m src.gradcam --checkpoint checkpoints/resnet18_clean_seed0_best.pt
@@ -27,6 +29,7 @@ from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 from tqdm import tqdm
 
 from src.data.dataset import DATA_ROOT, MANIFEST, build_transform, make_loader, norm_stats
+from src.evaluate import pick_threshold
 from src.train import get_device, load_checkpoint, load_config, resolve_timm_name
 
 REPO = Path(__file__).resolve().parents[1]
@@ -55,7 +58,7 @@ def find_target_layer(model: nn.Module):
 
 
 @torch.no_grad()
-def score_dataset(model, loader, device):
+def score_dataset(model, loader, device, threshold: float = 0.5):
     model.eval()
     rows = []
     for batch in tqdm(loader, desc="score"):
@@ -67,7 +70,7 @@ def score_dataset(model, loader, device):
             labels = labels.tolist()
         for i, score in enumerate(probs):
             label = int(labels[i])
-            pred = int(score >= 0.5)
+            pred = int(score >= threshold)
             rows.append({
                 "image_id": batch["image_id"][i],
                 "generator": batch["generator"][i],
@@ -75,6 +78,7 @@ def score_dataset(model, loader, device):
                 "score": float(score),
                 "pred": pred,
                 "correct": pred == label,
+                "threshold": float(threshold),
             })
     return pd.DataFrame(rows)
 
@@ -87,10 +91,10 @@ OUTCOMES = {
 }
 
 
-def pick_examples(scored: pd.DataFrame, per_class: int):
+def pick_examples(scored: pd.DataFrame, per_class: int, threshold: float = 0.5):
     """Select most-confident examples per (generator, outcome) cell."""
     df = scored.assign(
-        conf=(scored.score - 0.5).abs(),
+        conf=(scored.score - threshold).abs(),
         outcome=[OUTCOMES[(l, p)] for l, p in zip(scored.label, scored.pred)],
     )
     picks = []
@@ -203,6 +207,17 @@ def main():
     load_checkpoint(Path(args.checkpoint), model, device=device)
     mean, std = norm_stats(model)
 
+    val_loader = make_loader(
+        "val",
+        mean,
+        std,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+    )
+    val_scored = score_dataset(model, val_loader, device)
+    threshold = float(pick_threshold(val_scored["label"].to_numpy(), val_scored["score"]))
+    print(f"Validation-accuracy threshold (SD val): {threshold:.6f}")
+
     loader = make_loader(
         args.split,
         mean,
@@ -211,10 +226,10 @@ def main():
         batch_size=args.batch_size,
         num_workers=args.num_workers,
     )
-    scored = score_dataset(model, loader, device)
-    picks = pick_examples(scored, args.per_class)
-    print(f"Selected {len(picks)} images "
-          f"({picks.correct.sum()} correct, {(~picks.correct).sum()} incorrect)")
+    scored = score_dataset(model, loader, device, threshold=threshold)
+    picks = pick_examples(scored, args.per_class, threshold=threshold)
+    counts = picks["outcome"].value_counts().reindex(list(OUTCOMES.values()), fill_value=0)
+    print("Selected outcome counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
 
     tag = args.generator or args.split
     stem = Path(args.checkpoint).stem.removesuffix("_best")
