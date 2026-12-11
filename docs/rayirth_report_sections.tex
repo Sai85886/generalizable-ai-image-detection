@@ -1,0 +1,103 @@
+% Rayirth Pakala report sections. Paste these into the main report source
+% (Method / Training protocol, Results / ResNet-18, Grad-CAM).
+% Clean 3-seed numbers come from results/clean_summary.csv (seeds 0, 1, 2).
+% Augmented clean 3-seed numbers come from resnet18_aug_seed{0,1,2}.csv.
+
+\subsection{Training protocol}
+
+ResNet-18 and ViT-Tiny share a single training pipeline (\texttt{src/train.py})
+and configuration (\texttt{configs/train.yaml}) so both fine-tuned detectors
+are evaluated under a matched compute budget on identical splits. Both models
+are initialized from ImageNet-pretrained \texttt{timm} weights
+(\texttt{resnet18} and \texttt{vit\_tiny\_patch16\_224}) with a single-logit
+binary classification head trained using binary cross-entropy with logits
+(\texttt{BCEWithLogitsLoss}).
+
+Input normalization is read from each model's pretrained configuration via
+\texttt{norm\_stats} in the shared loader (\texttt{src/data/dataset.py}):
+ImageNet mean/std for ResNet-18 and $(0.5, 0.5, 0.5)$ mean/std for ViT-Tiny.
+Because all preprocessed images are already $224\times224$ JPEG quality 95, no
+additional resizing or cropping is applied during training. In the \emph{clean}
+setting, training augmentation is limited to random horizontal flips. In the
+\emph{augmented} (\texttt{aug}) setting, we additionally apply independent
+random Gaussian blur ($\sigma \sim \mathcal{U}[0, 3]$) and JPEG re-encoding
+(quality $\sim \mathcal{U}[30, 100]$), each with probability $0.5$, following
+Wang et al.~\cite{wang2020cnn}.
+
+We optimize all parameters end-to-end with AdamW (learning rate $10^{-4}$,
+weight decay $0.01$, batch size $64$) for up to $15$ epochs on Apple Silicon
+(MPS) with float16 automatic mixed precision. Model selection uses validation
+AUROC on the held-out Stable Diffusion v1.4 validation split with early
+stopping (patience $5$ epochs); the best validation checkpoint is restored for
+final evaluation on validation and all three held-out test generators (ADM,
+BigGAN, Midjourney). Every training condition is run across three random seeds
+$\{0, 1, 2\}$, and prediction files are exported in the shared CSV contract
+(\texttt{image\_id, generator, corruption, seed, score, label}).
+
+\subsection{ResNet-18}
+
+Table~\ref{tab:resnet18} summarizes ResNet-18 performance across three seeds
+for both clean and blur/JPEG-augmented training. On the in-domain Stable
+Diffusion v1.4 validation split, clean ResNet-18 achieves near-ceiling
+separation ($0.990 \pm 0.003$ AUROC, $95.2\% \pm 0.9\%$ accuracy,
+$4.9\% \pm 1.5\%$ FPR at $95\%$ TPR). However, performance drops sharply on
+unseen generators: Midjourney retains moderate separability
+($0.715 \pm 0.018$ AUROC), while ADM ($0.550 \pm 0.005$) and BigGAN
+($0.483 \pm 0.009$) collapse near random chance, with FPR@95TPR exceeding
+$85\%$ on every held-out generator.
+
+\begin{table}[t]
+  \centering
+  \caption{ResNet-18 performance (mean $\pm$ std over seeds 0--2) on clean evaluation splits. Accuracy, F1, and FPR@95TPR use the per-seed validation-accuracy threshold.}
+  \label{tab:resnet18}
+  \begin{tabular}{lcccc}
+    \toprule
+    Split / Generator & Clean AUROC & Clean Acc & Clean FPR@95 & Aug AUROC \\
+    \midrule
+    SD v1.4 (val) & $0.990 \pm 0.003$ & $0.952 \pm 0.009$ & $0.049 \pm 0.015$ & $0.987 \pm 0.002$ \\
+    Midjourney    & $0.715 \pm 0.018$ & $0.607 \pm 0.013$ & $0.856 \pm 0.041$ & $0.700 \pm 0.024$ \\
+    ADM           & $0.550 \pm 0.005$ & $0.499 \pm 0.001$ & $0.914 \pm 0.015$ & $0.530 \pm 0.001$ \\
+    BigGAN        & $0.483 \pm 0.009$ & $0.485 \pm 0.002$ & $0.926 \pm 0.012$ & $0.572 \pm 0.024$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Retraining with random blur and JPEG augmentation (\texttt{aug}) slightly
+reduces in-domain validation AUROC ($0.987 \pm 0.002$) and improves clean
+BigGAN AUROC from $0.483$ to $0.572 \pm 0.024$, likely because BigGAN fakes
+originate at $128\times128$ and appear softer after upscaling. Under the nine
+test corruptions (JPEG, Gaussian blur, and downsampling), clean ResNet-18 loses
+$0.115$ AUROC on average on Midjourney ($0.715 \to 0.599$, dropping to $0.468$
+under \texttt{blur\_3} and $0.559$ under \texttt{resize\_0.25}). Blur/JPEG
+augmentation cuts this average Midjourney drop roughly in half to $0.054$
+($0.700 \to 0.647$, a $+0.047$ mean AUROC gain over clean under corruption,
+and $+0.113$ under \texttt{blur\_3}). On ADM and BigGAN, however, both clean
+and augmented ResNet-18 remain near chance across corruptions
+($0.484$--$0.580$), confirming that training-time augmentation improves
+perturbation robustness without closing the cross-generator transfer gap
+relative to frozen CLIP (full breakdown in
+\texttt{results/robustness\_summary.csv}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figs/grid_gradcam.png}
+  \caption{Grad-CAM (\texttt{layer4[-1]}) for ResNet-18 (clean, seed 0) on the most confident held-out test examples per outcome and generator. Positive-class evidence is strong on smooth, high-contrast surfaces---causing sharp, clean real photos to be over-flagged as fake---while heavily textured or soft fakes receive near-zero fake probability.}
+  \label{fig:gradcam}
+\end{figure}
+
+\paragraph{Grad-CAM analysis.}
+To inspect what drives ResNet-18's decisions on unseen generators, we compute
+Grad-CAM over the final residual block (\texttt{layer4[-1]}) for the single
+fake-class logit on the most confident examples in each outcome bucket
+(\emph{real kept}, \emph{real flagged}, \emph{fake caught}, \emph{fake missed})
+across ADM, BigGAN, and Midjourney (Figure~\ref{fig:gradcam}). Mirroring the
+ViT-Tiny attention rollout, ResNet-18's false positives (\emph{real flagged})
+concentrate on sharp, clean, high-contrast studio or product-like subjects
+against uniform backgrounds (e.g., matchsticks, glossy electronics, vivid
+macro textures), assigning $p(\text{fake}) \approx 1.0$. Conversely,
+\emph{fake missed} examples include blurry or heavily textured synthetic images
+(e.g., noisy still-lifes, dense fur, flat illustrations) where positive
+fake-logit activations vanish ($p(\text{fake}) < 10^{-6}$). This supports our
+quantitative finding: full fine-tuning on a single diffusion generator causes
+ResNet-18 to rely on surface smoothness and local texture statistics rather
+than generator-invariant artifacts.
