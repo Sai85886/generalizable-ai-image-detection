@@ -223,8 +223,8 @@ ViT-Tiny: augmentation improves in-domain robustness (e.g., strong blur / aggres
 On \textbf{raw} files the metadata classifier reaches AUROC $1.00$ on every split (a decision tree recovers a pure JPEG-format rule).
 After preprocessing, processed-file logreg AUROC falls to $0.565$ in-domain and $0.174$--$0.318$ on held-out generators (Table~\ref{tab:clean}), so pixel models cannot be explained by the same container cues.
 
-Aligning processed-shortcut predictions with CLIP / ViT-Tiny / ResNet-18 (clean seed 0, shared val-accuracy threshold) shows mean held-out \emph{agreement} of only $0.573$.
-The mean held-out fraction where the pixel model is right and the shortcut wrong is $0.333$ (CLIP $0.415$, ViT $0.294$, ResNet $0.291$); the reverse (shortcut only) is $0.093$.
+Aligning processed-shortcut predictions with CLIP / ViT-Tiny / ResNet-18 (clean seed 0, shared val-accuracy threshold) shows mean held-out \emph{agreement} of only $0.574$.
+The mean held-out fraction where the pixel model is right and the shortcut wrong is $0.334$ (CLIP $0.415$, ViT $0.294$, ResNet $0.292$); the reverse (shortcut only) is $0.093$.
 Midjourney is the clearest CLIP win: model-only-correct rate $0.565$ at CLIP accuracy $0.825$ vs.\ shortcut accuracy $0.333$.
 Full rates: \texttt{results/q3\_shortcut\_disagreement.md}; pasteable prose in \texttt{docs/sai\_report\_sections.tex}.
 
@@ -255,7 +255,8 @@ Attention rollout is more informative than last-layer CLS maps (corner artifact)
 Raw GenImage dumps are not a detection benchmark: perfect metadata AUROC means a detector can look solved without learning generation artifacts.
 Uniform $224$ JPEG re-encoding removes that oracle; only compressed byte size still varies, and class-conditional size trends can reverse between SD train and some test generators---explaining weak processed-shortcut transfer.
 Held-out \emph{model-only-correct} cases ($\sim$1/3 of images) are the empirical lower bound on non-shortcut correct decisions under our controls; the smaller shortcut-only slice flags residual size leakage that qualitative maps should not be credited as semantic understanding.
-BigGAN shows the highest both-wrong rates ($\sim$0.43--0.46), matching near-chance clean AUROC; Grad-CAM / attention failure grids remain with model owners.
+BigGAN shows the highest both-wrong rates ($\sim$0.43--0.46), matching near-chance clean AUROC.
+Qualitative Grad-CAM and attention grids in the model subsections show sharp real photos being over-flagged and textured or soft fakes being missed.
 
 %==============================================================================
 \section{Limitations}
@@ -273,8 +274,8 @@ BigGAN shows the highest both-wrong rates ($\sim$0.43--0.46), matching near-chan
 \section{Conclusion}
 \owner{Sai Teja}
 
-Fine-tuned ResNet-18 and ViT-Tiny look near-solved on SD validation but transfer poorly to ADM/BigGAN; frozen CLIP features transfer better on every held-out generator under current numbers (Q1).
-Corruptions and augmentation follow the model-owner robustness tables (Q2).
+Fine-tuned ResNet-18 and ViT-Tiny look near-solved on SD validation but transfer poorly to ADM/BigGAN; frozen CLIP features transfer better on every held-out generator (Q1).
+Corruptions hurt every model; augmentation helps some settings (for ResNet-18, the mean Midjourney drop under the nine corruptions falls from $0.115$ to $0.054$) but does not close the transfer gap, and CLIP still drops sharply on ADM under JPEG 50 ($0.747\to0.540$) (Q2).
 For Q3: raw metadata yields AUROC $1.00$; after preprocessing the shortcut is near chance on held-out sets, and pixel models---especially CLIP---succeed on many images where metadata fails, so reported transfer is not an echo of the raw-file shortcut.
 Always run a metadata baseline on raw vs.\ processed files before claiming AI-image detection.
 

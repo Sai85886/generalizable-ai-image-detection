@@ -153,23 +153,25 @@ held-out generator (Table~\ref{tab:q3-disagree}).
     ViT-Tiny & BigGAN     & 0.672 & 0.225 & 0.273 & 0.056 & 0.447 \\
     ViT-Tiny & Midjourney & 0.585 & 0.252 & 0.334 & 0.081 & 0.334 \\
     \midrule
-    ResNet-18 & SD val     & 0.561 & 0.541 & 0.416 & 0.023 & 0.020 \\
-    ResNet-18 & ADM        & 0.578 & 0.223 & 0.276 & 0.147 & 0.355 \\
-    ResNet-18 & BigGAN     & 0.684 & 0.224 & 0.259 & 0.057 & 0.460 \\
-    ResNet-18 & Midjourney & 0.591 & 0.263 & 0.339 & 0.070 & 0.328 \\
+    ResNet-18 & SD val     & 0.557 & 0.540 & 0.419 & 0.024 & 0.017 \\
+    ResNet-18 & ADM        & 0.577 & 0.223 & 0.277 & 0.146 & 0.354 \\
+    ResNet-18 & BigGAN     & 0.683 & 0.225 & 0.261 & 0.057 & 0.459 \\
+    ResNet-18 & Midjourney & 0.595 & 0.266 & 0.339 & 0.067 & 0.329 \\
     \bottomrule
   \end{tabular}
 \end{table*}
 
-Mean held-out agreement with the processed shortcut is only $0.573$: models and
+Mean held-out agreement with the processed shortcut is only $0.574$: models and
 metadata often disagree. The useful signal beyond metadata is the
-\emph{model-only-correct} rate---mean $0.333$ across held-out cells---while the
+\emph{model-only-correct} rate---mean $0.334$ across held-out cells---while the
 shortcut is right and the pixel model wrong on $0.093$ of held-out images
 (residual size cues). CLIP's held-out model-only-correct rate ($0.415$) exceeds
-ViT-Tiny ($0.294$) and ResNet-18 ($0.291$), consistent with stronger transfer
+ViT-Tiny ($0.294$) and ResNet-18 ($0.292$), consistent with stronger transfer
 after the raw-file oracle is removed. Midjourney shows the largest CLIP
 advantage ($0.565$ model-only), where CLIP accuracy is $0.825$ against shortcut
 accuracy $0.333$.
+These rates use the updated ResNet-18 seed-0 predictions merged with the
+3-seed / robustness results.
 
 \section{Analysis}
 
@@ -195,7 +197,9 @@ attention maps should not be credited as semantic understanding.
 the highest both-wrong rates ($\sim$0.43--0.46), aligning with near-chance
 AUROC in the clean transfer table. ADM sits between Midjourney and BigGAN;
 disagreement with the shortcut is high, but model-only gains are smaller than
-on Midjourney for CLIP.
+on Midjourney for CLIP. Qualitative Grad-CAM and attention grids in the
+model subsections show the same pattern: sharp real photos are over-flagged,
+while textured or soft fakes are missed.
 
 \section{Conclusion}
 
@@ -203,10 +207,13 @@ We freeze a GenImage train/val/test split, strip the raw-file metadata oracle
 by uniform JPEG preprocessing, and compare fine-tuned ResNet-18 / ViT-Tiny with
 a frozen CLIP probe. \textbf{Q1:} fine-tuned models are near ceiling in-domain
 but collapse on ADM/BigGAN, while CLIP transfers better on every held-out
-generator under current seed-0 numbers. \textbf{Q2:} corruptions and
-augmentation remain model-owner results (see CLIP / ViT robustness tables).
-\textbf{Q3:} raw metadata yields AUROC $1.00$; after preprocessing the shortcut
-falls near chance on held-out sets, and pixel models disagree with it on most
-held-out images---CLIP especially so---indicating that reported transfer is not
-an echo of the raw-file shortcut. Always run a metadata baseline on raw vs.\
-processed files before claiming AI-image detection.
+generator. \textbf{Q2:} corruptions hurt every model; augmentation improves
+some settings (for ResNet-18, the mean Midjourney drop under the nine
+corruptions falls from $0.115$ to $0.054$) but does not close the
+cross-generator gap, and CLIP still drops sharply on ADM under JPEG 50
+($0.747\to0.540$). \textbf{Q3:} raw metadata yields AUROC $1.00$; after
+preprocessing the shortcut falls near chance on held-out sets, and pixel
+models disagree with it on most held-out images---CLIP especially so---
+indicating that reported transfer is not an echo of the raw-file shortcut.
+Always run a metadata baseline on raw vs.\ processed files before claiming
+AI-image detection.
