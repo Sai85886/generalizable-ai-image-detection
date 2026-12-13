@@ -1,7 +1,8 @@
 """Attention maps for ViT-Tiny.
 
-Loads a trained checkpoint, scores a split, and for the most confident examples of each
-outcome per generator (real kept, real flagged as fake, fake caught, fake missed) saves:
+Loads a trained checkpoint, picks the validation-accuracy threshold on SD v1.4 val (as in
+the paper metrics and src.gradcam), scores a split, and for the most confident examples of
+each outcome per generator (real kept, real flagged as fake, fake caught, fake missed) saves:
     - attention rollout (Abnar & Zuidema, 2020): head-averaged attention with the residual
       connection added, multiplied through all layers, read from the CLS token;
     - last-layer CLS attention, averaged over heads.
@@ -29,6 +30,7 @@ from pytorch_grad_cam.utils.image import show_cam_on_image
 from tqdm import tqdm
 
 from src.data.dataset import DATA_ROOT, MANIFEST, build_transform, make_loader, norm_stats
+from src.evaluate import pick_threshold
 from src.gradcam import denormalize, score_dataset
 from src.train import get_device, load_checkpoint, load_config, resolve_timm_name
 
@@ -40,10 +42,10 @@ OUT_DIR = REPO / "results" / "attention"
 OUTCOMES = {(0, 0): "real kept", (0, 1): "real flagged", (1, 1): "fake caught", (1, 0): "fake missed"}
 
 
-def pick_outcomes(scored: pd.DataFrame, per_outcome: int) -> pd.DataFrame:
+def pick_outcomes(scored: pd.DataFrame, per_outcome: int, threshold: float = 0.5) -> pd.DataFrame:
     """Most confident `per_outcome` examples of each (generator, label, prediction) cell.
     Empty cells (e.g. no fakes caught on a generator) are skipped."""
-    scored = scored.assign(conf=(scored.score - 0.5).abs(),
+    scored = scored.assign(conf=(scored.score - threshold).abs(),
                            outcome=[OUTCOMES[(l, p)] for l, p in zip(scored.label, scored.pred)])
     order = {name: i for i, name in enumerate(OUTCOMES.values())}
     picks = (scored.sort_values("conf", ascending=False)
@@ -198,8 +200,14 @@ def main():
 
     loader = make_loader(args.split, mean, std, generator=args.generator,
                          batch_size=args.batch_size, num_workers=args.num_workers)
-    scored = score_dataset(model, loader, device)
-    picks = pick_outcomes(scored, args.per_outcome)
+    val = score_dataset(model, make_loader("val", mean, std, batch_size=args.batch_size,
+                                           num_workers=args.num_workers), device)
+    threshold = pick_threshold(val.label.to_numpy(), val.score)
+    print(f"Validation-accuracy threshold: {threshold:.4f}")
+    scored = val if args.split == "val" else score_dataset(model, loader, device, threshold)
+    if args.split == "val":
+        scored = scored.assign(pred=(scored.score >= threshold).astype(int))
+    picks = pick_outcomes(scored, args.per_outcome, threshold)
     print(scored.assign(outcome=[OUTCOMES[(l, p)] for l, p in zip(scored.label, scored.pred)])
           .groupby(["generator", "outcome"]).size().unstack(fill_value=0).to_string())
     print(f"Selected {len(picks)} images")

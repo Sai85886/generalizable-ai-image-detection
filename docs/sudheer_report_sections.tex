@@ -1,0 +1,156 @@
+% Sudheer Bulusu report sections. Paste these into the main report source
+% (Results / ViT-Tiny with attention analysis, and Limitations), replacing the
+% current ViT-Tiny subsection and Limitations section.
+% Clean and augmented 3-seed numbers come from results/preds/vit_tiny_{clean,aug}_seed{0,1,2}.csv
+% (clean values match results/clean_summary.csv); corruption numbers from
+% results/preds/vit_tiny_*_<corruption>_seed*.csv and results/robustness_summary.csv.
+% Accuracy and FPR@95TPR use the per-seed validation-accuracy threshold (src/evaluate.py).
+% Attention figure: results/attention/vit_tiny_clean_seed0_test/grid_rollout.png -> figs/grid_rollout.png
+% New citations (add to references.bib): dosovitskiy2021vit, abnar2020attention, darcet2024registers
+% (entries at the bottom of this file).
+
+\subsection{ViT-Tiny}
+
+Table~\ref{tab:vit} summarizes ViT-Tiny (\texttt{vit\_tiny\_patch16\_224}:
+12 transformer blocks, 3 attention heads, $16\times16$ patches, 5.5M
+parameters~\cite{dosovitskiy2021vit}) across three seeds for clean and
+blur/JPEG-augmented training. It uses the same pipeline, configuration, and
+validation-accuracy threshold as ResNet-18. In domain, clean ViT-Tiny is the
+strongest detector we trained ($0.995 \pm 0.0004$ AUROC,
+$96.7\% \pm 0.1\%$ accuracy, $2.6\% \pm 0.1\%$ FPR at $95\%$ TPR). Transfer
+is poor. Midjourney retains moderate separability ($0.712 \pm 0.020$), while
+ADM ($0.462 \pm 0.030$) and BigGAN ($0.508 \pm 0.030$) are at or slightly
+below chance. At the validation threshold, accuracy on every held-out
+generator is $0.49$--$0.59$ and FPR@95TPR exceeds $80\%$. Seed-to-seed
+variation (standard deviation $\le 0.03$) is small relative to the gap to
+CLIP. The pattern closely matches ResNet-18 (Table~\ref{tab:resnet18}), which
+suggests the transfer failure comes from fine-tuning on a single generator
+rather than from the choice of CNN versus transformer.
+
+\begin{table}[t]
+  \centering
+  \caption{ViT-Tiny performance (mean $\pm$ std over seeds 0--2) on clean evaluation splits. Accuracy and FPR@95TPR use the per-seed validation-accuracy threshold.}
+  \label{tab:vit}
+  \begin{tabular}{lcccc}
+    \toprule
+    Split / Generator & Clean AUROC & Clean Acc & Clean FPR@95 & Aug AUROC \\
+    \midrule
+    SD v1.4 (val) & $0.995 \pm 0.0004$ & $0.967 \pm 0.001$ & $0.026 \pm 0.001$ & $0.993 \pm 0.001$ \\
+    Midjourney    & $0.712 \pm 0.020$  & $0.586 \pm 0.006$ & $0.816 \pm 0.028$ & $0.699 \pm 0.011$ \\
+    ADM           & $0.462 \pm 0.030$  & $0.491 \pm 0.001$ & $0.945 \pm 0.015$ & $0.443 \pm 0.016$ \\
+    BigGAN        & $0.508 \pm 0.030$  & $0.491 \pm 0.009$ & $0.902 \pm 0.016$ & $0.549 \pm 0.016$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Blur/JPEG augmentation mainly improves robustness to perturbations on the
+training generator. Averaged over the nine test corruptions, the in-domain
+AUROC drop shrinks from $0.012$ (clean) to $0.004$ (aug). Under
+\texttt{blur\_3}, validation AUROC is $0.953 \pm 0.003$ for the clean model
+versus $0.981 \pm 0.002$ for the augmented one; under \texttt{resize\_0.25} it
+is $0.978$ versus $0.987$, and under \texttt{jpeg\_30} $0.984$ versus $0.989$.
+On Midjourney, the mean drop falls from $0.063$ to $0.039$ ($0.581 \to 0.610$
+under \texttt{blur\_3}). Augmentation does not make the other held-out
+generators separable. Clean AUROC changes by $-0.019$ on ADM and $+0.041$ on
+BigGAN, and under every corruption both settings stay within $0.39$--$0.56$
+AUROC on ADM and BigGAN. Strong JPEG pushes the clean model further below
+chance on ADM ($0.388$ at \texttt{jpeg\_30}), which augmentation partly
+offsets ($0.412$). Augmentation also helps BigGAN under JPEG
+($0.428 \to 0.542$ at \texttt{jpeg\_50}) but hurts it under heavy blur
+($0.554 \to 0.502$ at \texttt{blur\_3}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figs/grid_rollout.png}
+  \caption{ViT-Tiny attention rollout (clean, seed 0) on the most confident held-out test example per outcome and generator, with outcomes defined at the validation-accuracy threshold. Rollout concentrates on the crisp edges of sharp real photos, which are over-flagged as fake, while soft fakes are missed with near-zero fake probability.}
+  \label{fig:attn}
+\end{figure}
+
+\paragraph{Attention analysis.}
+To see which image regions drive ViT-Tiny's decisions, we compute attention
+rollout~\cite{abnar2020attention} for the clean seed-0 model. In each of the
+12 blocks, we average attention over heads, add the identity to account for
+the residual connection, renormalize the rows, and multiply the resulting
+matrices through the network. The CLS row of the product gives a
+$14\times14$ map over patches, which we upsample to $224\times224$. Outcomes
+are defined at the validation-accuracy threshold ($0.534$).
+Figure~\ref{fig:attn} shows the most confident example of each outcome per
+held-out generator, the same selection as the Grad-CAM figure
+(Figure~\ref{fig:gradcam}). At this threshold the model catches only $2.4\%$
+of ADM fakes, $3.1\%$ of BigGAN fakes, and $21.5\%$ of Midjourney fakes, while
+flagging about $4\%$ of real photos. Off distribution, it defaults to
+``real''. The maps agree with Grad-CAM. Real photos flagged as fake
+($p(\text{fake}) \approx 1$) are sharp, clean, high-contrast, product-like
+shots (matchsticks, music players, a patterned strap), and rollout
+concentrates on their crisp edges. The fakes it catches are sharp and
+saturated (a Midjourney tiger), while the fakes it misses are soft or
+low-detail (an upscaled BigGAN leaf) and receive
+$p(\text{fake}) < 10^{-6}$. ViT-Tiny therefore appears to rely on the
+sharpness statistics that separate Stable Diffusion fakes from real photos.
+That cue reverses on blurrier generators, which is consistent with its
+below-chance ADM AUROC. We use rollout rather than last-layer CLS attention
+because, in our model, the latter concentrates on the four corner patches
+regardless of image content. This is a known ViT artifact in which
+low-information tokens are repurposed for global
+computation~\cite{darcet2024registers}. Both maps are class-agnostic: they
+show where the model attends, not which evidence raises the fake score.
+
+%==============================================================================
+\section{Limitations}
+
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+  \item \textbf{Single training generator.} Every detector is trained on Stable
+    Diffusion v1.4 and tested on three held-out generators. Conclusions may not
+    hold for other training generators or for newer generators.
+  \item \textbf{CLIP is not a size-matched comparison.} The frozen CLIP
+    ViT-L/14 encoder ($\sim$300M parameters, pretrained on $\sim$400M
+    image--text pairs) is far larger than ResNet-18 (11M) and ViT-Tiny (5.5M),
+    both pretrained on ImageNet. Q1 therefore cannot separate the effect of
+    freezing the representation from the effect of scale and pretraining data.
+  \item \textbf{Seed coverage.} ResNet-18 and ViT-Tiny report three seeds per
+    setting, and the augmented CLIP probe reports seeds 0--2. The clean CLIP
+    probe is a single deterministic fit, so differences between clean CLIP and
+    the fine-tuned models are descriptive rather than a matched multi-seed test.
+  \item \textbf{Synthetic corruption set.} Every model is evaluated with the same
+    PIL implementation of JPEG, Gaussian blur, and resizing
+    (\texttt{src/clip/corruption\_config.py}). Real-world degradations such as
+    platform recompression, cropping, filters, and screenshots are not covered.
+  \item \textbf{Residual dataset cues.} Re-encoding as JPEG removes the format
+    oracle but not image history. Real photos carry double-JPEG traces, and
+    BigGAN fakes are upscaled from $128\times128$, so part of the sharpness
+    signal the detectors use may be a dataset artifact rather than a generator
+    signature.
+  \item \textbf{Fixed decision threshold.} Accuracy, F1, and FPR@95TPR use a
+    threshold chosen on Stable Diffusion validation data, which does not
+    transfer to new generators (e.g., ViT-Tiny flags almost no held-out
+    fakes). Threshold-based metrics therefore understate what recalibration
+    could recover; this is why AUROC is our primary metric.
+  \item \textbf{Qualitative attributions.} Grad-CAM and attention rollout are
+    shown for a small set of the most confident seed-0 examples. Rollout is
+    class-agnostic, and last-layer ViT attention shows a corner artifact, so
+    these maps support the sharpness explanation but do not establish it.
+\end{itemize}
+
+%==============================================================================
+% references.bib additions
+%
+% @inproceedings{dosovitskiy2021vit,
+%   title     = {An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale},
+%   author    = {Dosovitskiy, Alexey and Beyer, Lucas and Kolesnikov, Alexander and Weissenborn, Dirk and Zhai, Xiaohua and Unterthiner, Thomas and Dehghani, Mostafa and Minderer, Matthias and Heigold, Georg and Gelly, Sylvain and Uszkoreit, Jakob and Houlsby, Neil},
+%   booktitle = {ICLR},
+%   year      = {2021}
+% }
+%
+% @inproceedings{abnar2020attention,
+%   title     = {Quantifying Attention Flow in Transformers},
+%   author    = {Abnar, Samira and Zuidema, Willem},
+%   booktitle = {ACL},
+%   year      = {2020}
+% }
+%
+% @inproceedings{darcet2024registers,
+%   title     = {Vision Transformers Need Registers},
+%   author    = {Darcet, Timoth{\'e}e and Oquab, Maxime and Mairal, Julien and Bojanowski, Piotr},
+%   booktitle = {ICLR},
+%   year      = {2024}
+% }
