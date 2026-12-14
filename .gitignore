@@ -8,6 +8,7 @@ features/
 *.ckpt
 *.npy
 *.npz
+docs/report/main.pdf
 
 # Experiment tracking
 wandb/
