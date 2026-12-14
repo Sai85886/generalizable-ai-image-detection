@@ -36,6 +36,8 @@ The largest observed AUROC drops for the clean-trained probe were on ADM under J
 
 ## Augmentation effect
 
+In the shared robustness summary and plot, CLIP augmentation gain uses only the matched seed-0 pair because seed 0 is the only clean-trained run.
+
 The augmentation effect is generator- and corruption-dependent. On clean test images, augmented training raised mean AUROC over its three seeds relative to the seed-0 clean probe by 0.0126 on ADM, 0.0944 on BigGAN, and 0.0049 on Midjourney. Under test corruptions it helped some settings (e.g., BigGAN blur σ=1: 0.6309 vs. 0.5593) and hurt others (e.g., ADM JPEG 50: 0.5150 vs. 0.5402). The clean-trained result is a single deterministic probe, so these differences are descriptive and not a matched multi-seed significance test.
 
 ## Seed variance
